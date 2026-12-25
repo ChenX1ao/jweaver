@@ -3,7 +3,7 @@ name: jweaver-record
 description: 录制用户在 Chrome 里的网页操作并生成证据链，再由 AI 逐步复现、自我验证，
   生成灵活稳定的 Playwright RPA 脚本。触发场景：录制、record、RPA 录制、录制操作、
   操作序列、关键节点、证据链、时间线、复现、replay、自动复现、验证流程、
-  生成 RPA 脚本、把这个流程自动化、jweaver record。
+  生成 RPA 脚本、把这个流程自动化、jweaver record、jweaver generate。
 ---
 
 # jweaver-record — 录制 → 解读 → 复现验证 → 生成 RPA 脚本
@@ -14,15 +14,18 @@ description: 录制用户在 Chrome 里的网页操作并生成证据链，再�
 ## 阶段 1 · 录制（人在操作，你记关键节点）
 
 1. 前置：`jweaver status`，没运行就 `jweaver launch`。
-2. 用户说开始：`jweaver record start --name <流程名>`
-3. 用户操作过程中，每到关键节点（用户说「记一下」，或你判断到了里程碑）：
+2. 用户说开始：`jweaver record start --name <流程名>`。
+3. 用户操作过程中，每到关键节点（用户说「记一下」，或你判断到了里程碑），有两种方式：
 
-   ```bash
-   jweaver record checkpoint "<节点名>" --note "<备注>"
-   ```
+   - 直接点网页右上角「关键节点」按钮。它会隐藏角标、截图，并记一个自动编号的节点（「关键节点 1」「关键节点 2」…）。
+   - 需要有名字的节点时，用命令行：
 
-   - 默认截「用户最近操作的标签页」；`jweaver record status` 的 `active_page` 可确认，`--page p2` 可指定。
-   - 返回「页面有弹窗在等待回应」→ 请用户先处理浏览器里的弹窗，再重试。
+     ```bash
+     jweaver record checkpoint "<节点名>" --note "<备注>"
+     ```
+
+     默认截「用户最近操作的标签页」；`jweaver record status` 的 `active_page` 可确认，`--page p2` 可指定。
+     返回「页面有弹窗在等待回应」→ 请用户先处理浏览器里的弹窗，再重试。
 4. 用户说结束：`jweaver record stop` → 返回 `session_dir`、事件数、关键节点数、时间线路径。
 
 录制跑在独立进程里，**跨回合常驻**：你这一回合退出它也在录。新回合先 `jweaver record status` 确认状态。
@@ -34,10 +37,13 @@ description: 录制用户在 Chrome 里的网页操作并生成证据链，再�
 
 | 文件 | 用途 |
 |---|---|
-| `timeline.md` / `timeline.html` | 时间线：先读它建立全局（几个标签页、哪些关键节点） |
-| `screenshots/` | 关键节点截图，看清每个节点的页面长相 |
+| `timeline.md` / `timeline.html` | 时间线：先读它建立全局（几个标签页、哪些关键节点、每步证据链接） |
 | `events.jsonl` | 每行一个事件，需要细节时再读（字段说明见仓库 `docs/recording-format.md`） |
-| `manifest.json` | 统计 + 文件指纹；`jweaver report <session_dir> --check` 可验证是否被改动 |
+| `evidence.jsonl` | 每步截图 / DOM 快照的索引，按 `seq` 对应事件 |
+| `screenshots/` | 每步截图 + 关键节点截图 |
+| `dom/` | 每步脱敏 DOM 快照 |
+| `manifest.json` | 统计信息（schema v2，不含文件指纹） |
+| `generated_script.py` | `jweaver generate` 生成的独立脚本（生成后才有） |
 
 读 `events.jsonl` 的要点：
 
@@ -49,12 +55,22 @@ description: 录制用户在 Chrome 里的网页操作并生成证据链，再�
 
 读完先向用户复述「我理解的步骤清单」，确认后再动手复现。
 
-## 阶段 3 · 逐步复现 + 自我验证
+## 阶段 3 · 生成脚本并验证
 
-写一个 `replay_<流程名>.py`，用工具箱 `jweaver.replay.Replay`（接管、等待、留证、确认四件套）：
+```bash
+jweaver generate <session_dir>
+```
+
+- 默认输出 `<session_dir>/generated_script.py`，默认连接 `http://127.0.0.1:9821` 上正在运行的 jweaver 浏览器。
+- 可覆盖：`--base-url`、`--cdp-endpoint`、`--wait-min`、`--wait-max`、`--headless`、`-o`。
+- 先打开脚本看顶部配置块：`BASE_URL` 是否正确、`TIMEOUT_MS` 是否够、随机等待范围、`SECRET_ENV` 需要哪些环境变量。
+- 运行：`python <session_dir>/generated_script.py`。每一步会打印「步骤 N」，关键节点会断言 URL/标题并截图；失败会截图并以非零退出。
+- 把 `CDP_ENDPOINT` 改成空字符串，脚本会自己启动浏览器（此时 `HEADLESS` 才生效）。
+
+需要手动逐步复现、或者要在不可逆动作前加确认闸门时，用工具箱 `jweaver.replay.Replay`：
 
 ```python
-"""复现：<流程名>。运行：jweaver run replay_<流程名>.py"""
+"""复现：<流程名>。运行：python replay_<流程名>.py"""
 from jweaver.replay import Replay
 
 USERNAME = "..."   # 账号、日期、文件路径等参数写在最上面
@@ -74,7 +90,7 @@ with Replay() as r:                       # 接管 9821 上的 jweaver 浏览器
     r.checkpoint(page, "提交成功")
 ```
 
-运行：`jweaver run replay_<流程名>.py`。规则：
+规则：
 
 1. **一步一步来**：先跑到第一个关键节点，`checkpoint` 截图，和录制时的截图对比（用你的看图能力判断是否一致）。一致才往下写；不一致先修。
 2. **稳定靠 Playwright 的自动等待**：用 `locator.click()` / `fill()` / `wait_for()`，别写死 `sleep`。每个动作之间加 `r.human_wait(page)`。
