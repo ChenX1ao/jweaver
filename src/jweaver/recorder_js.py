@@ -1,40 +1,31 @@
-"""注入网页的录制脚本。
-
-设计要点：
-- 每个事件一发生就通过 ``window.__jweaverReport`` 送回 jweaver；网页里只留一份极短的
-  待发队列（最多 100 条），全程不写 localStorage——网站自己的脚本读不到录制内容。
-- 密码类输入只记录「输入过」，内容一律打码。
-- ``window.__jweaver.stop()`` 把自己完整卸载：移除监听、恢复 window.open、删掉指示器。
-"""
 
 RECORDER_JS = r"""
 (() => {
   if (window.__jweaver) return;
 
   const BIND = '__jweaverReport';
-  // 名称命中这些关键词的输入框一律打码（宁多勿少）
   const SENSITIVE = /pass|pwd|secret|token|card|cvv|otp|密码|口令|验证码/i;
   const MASK = '******';
-  const INPUT_DELAY = 600;          // 连续敲键盘合并成一条，停手 600ms 后落盘
-  const INDICATOR_ID = '__jweaver_indicator';
+  const UI_ID = '__jweaver_ui';
+  const CHECKPOINT_REQUEST = 'checkpoint_request';
+  const INPUT_DELAY = 600;
 
   const J = (window.__jweaver = {
     active: true,
-    n: 0,                            // 本页面内的事件序号（用于发现丢件）
+    n: 0,
     pending: [],
     handlers: [],
     timers: new Set(),
     inputs: new Map(),
   });
 
-  // ---------- 送达 ----------
   function send(raw) {
     if (typeof window[BIND] === 'function') {
       try {
         const p = window[BIND](raw);
         if (p && typeof p.catch === 'function') p.catch(() => {});
         return true;
-      } catch (e) { /* 通道暂不可用，稍后补送 */ }
+      } catch (e) {}
     }
     if (J.pending.length < 100) J.pending.push(raw);
     return false;
@@ -45,7 +36,6 @@ RECORDER_JS = r"""
       { v: 1, n: J.n, t: Date.now(), type, top: window === window.top, href: location.href },
       data || {}))));
   }
-  // 通道短暂不可用时定期补送，保证不丢
   const flushTimer = setInterval(() => {
     if (!J.pending.length || typeof window[BIND] !== 'function') return;
     const items = J.pending;
@@ -73,10 +63,9 @@ RECORDER_JS = r"""
     J.handlers.push([target, type, fn, opts]);
   }
 
-  // ---------- 元素描述 ----------
   function compact(o) {
     for (const k of Object.keys(o)) {
-      if (k === 'value') continue;   // 空值要保留：它表示「用户把输入框清空了」
+      if (k === 'value') continue;
       const v = o[k];
       if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) delete o[k];
     }
@@ -133,7 +122,6 @@ RECORDER_JS = r"""
     const sel = prefix + '[' + attr + '="' + escaped + '"]';
     return unique(sel, el) ? sel : '';
   }
-  // 能唯一定位的 CSS 选择器；生成不了返回空串（此时用 path 兜底）
   function cssFor(el) {
     const tag = el.tagName.toLowerCase();
     const prefixed = tag === 'div' || tag === 'span' ? '' : tag;
@@ -160,7 +148,6 @@ RECORDER_JS = r"""
     }
     return '';
   }
-  // 结构路径：从最近的唯一祖先往下数，兜底用
   function pathOf(el) {
     const parts = [];
     let cur = el;
@@ -190,7 +177,7 @@ RECORDER_JS = r"""
     }
     const attrs = {};
     for (const a of el.attributes) {
-      if (a.name === 'value') continue;   // 值单独记录（可打码），属性表里不泄露
+      if (a.name === 'value') continue;
       attrs[a.name] = a.value.length > 300 ? a.value.slice(0, 300) + '...' : a.value;
     }
     const r = el.getBoundingClientRect();
@@ -216,7 +203,6 @@ RECORDER_JS = r"""
     });
   }
 
-  // ---------- 取值（含打码） ----------
   function isSensitive(el) {
     if (el.hasAttribute && (el.hasAttribute('data-jweaver-sensitive') || el.hasAttribute('data-sensitive'))) {
       return true;
@@ -234,7 +220,6 @@ RECORDER_JS = r"""
     return { value: masked ? MASK : value, masked: masked || undefined };
   }
 
-  // ---------- 输入合并：连续敲键盘只落一条，值没变不重复落 ----------
   function flushInput(el, st) {
     st = st || J.inputs.get(el);
     if (!st || st.timer === null) return;
@@ -252,24 +237,27 @@ RECORDER_JS = r"""
     if (!J.active) return;
     const el = e.target;
     if (!el || el.nodeType !== 1) return;
-    // 复选框 / 单选框 / 下拉框 / 文件选择：勾选与选中状态由 change 事件记录，这里不重复
     const type = String(el.type || '').toLowerCase();
     if (type === 'checkbox' || type === 'radio' || type === 'file' || el.tagName === 'SELECT') return;
     let st = J.inputs.get(el);
     if (!st) { st = { last: undefined, trusted: true, timer: null }; J.inputs.set(el, st); }
     if (e.isTrusted) st.trusted = true;
-    else if (st.timer === null) st.trusted = false;   // 新的一段由网页脚本触发
+    else if (st.timer === null) st.trusted = false;
     dropTimer(st.timer);
     st.timer = later(() => flushInput(el, st), INPUT_DELAY);
   }
 
-  // ---------- 事件监听（capture 阶段，先于网页自己的处理） ----------
   function targetOf(e) {
     const p = e.composedPath ? e.composedPath() : [];
     return p && p.length && p[0].nodeType === 1 ? p[0] : e.target;
   }
+  function isUiEvent(e) {
+    const el = targetOf(e);
+    return !!(el && el.closest && el.closest('#' + UI_ID));
+  }
   function onPointer(e, type) {
     if (!J.active) return;
+    if (isUiEvent(e)) return;
     flushAll();
     report(type, {
       el: describe(targetOf(e)),
@@ -304,6 +292,7 @@ RECORDER_JS = r"""
   }
   function onKeydown(e) {
     if (!J.active) return;
+    if (isUiEvent(e)) return;
     if (e.key !== 'Enter' && e.key !== 'Escape') return;
     const el = e.target;
     flushAll();
@@ -343,7 +332,6 @@ RECORDER_JS = r"""
     }, 500);
   }
 
-  // 弹出窗口：记下触发元素和目标地址
   const origOpen = window.open;
   window.open = function () {
     if (J.active) {
@@ -352,42 +340,54 @@ RECORDER_JS = r"""
           el: describe(document.activeElement),
           url: String(arguments[0] == null ? '' : arguments[0]).slice(0, 500),
         });
-      } catch (err) { /* 记录失败不影响网页 */ }
+      } catch (err) {}
     }
     return origOpen.apply(this, arguments);
   };
 
-  // ---------- 指示器（只在顶层页面显示） ----------
-  function showIndicator() {
+  function createUi() {
     if (window !== window.top) return;
     if (!document.body) {
-      document.addEventListener('DOMContentLoaded', showIndicator, { once: true });
+      document.addEventListener('DOMContentLoaded', createUi, { once: true });
       return;
     }
-    let d = document.getElementById(INDICATOR_ID);
-    if (!d) {
-      d = document.createElement('div');
-      d.id = INDICATOR_ID;
-      d.setAttribute('style',
-        'position:fixed;top:12px;right:12px;z-index:2147483647;background:#111;color:#fff;' +
-        'padding:5px 12px;border-radius:999px;font:12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;' +
-        'box-shadow:0 2px 10px rgba(0,0,0,.3);pointer-events:none;user-select:none;' +
-        'display:flex;align-items:center;gap:6px');
+    let box = document.getElementById(UI_ID);
+    if (!box) {
+      box = document.createElement('div');
+      box.id = UI_ID;
+      box.setAttribute('style',
+        'position:fixed;top:12px;right:12px;z-index:2147483647;display:flex;align-items:center;gap:6px;' +
+        'background:#111;color:#fff;padding:5px 8px;border-radius:999px;' +
+        'font:12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.3);' +
+        'pointer-events:auto;user-select:none');
       const dot = document.createElement('span');
       dot.setAttribute('style', 'width:8px;height:8px;border-radius:50%;background:#ff4d4f');
-      d.appendChild(dot);
-      d.appendChild(document.createTextNode('\u5f55\u5236\u4e2d'));   // 录制中
-      document.body.appendChild(d);
-      try {
-        dot.animate([{ opacity: 1 }, { opacity: 0.2 }, { opacity: 1 }], { duration: 1200, iterations: Infinity });
-      } catch (err) { /* 老浏览器不闪也罢 */ }
+      const label = document.createElement('span');
+      label.textContent = '\u5f55\u5236\u4e2d';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = '\u5173\u952e\u8282\u70b9';
+      button.setAttribute('style',
+        'pointer-events:auto;border:1px solid #fff;background:transparent;color:#fff;border-radius:999px;' +
+        'padding:1px 8px;font:inherit;cursor:pointer');
+      button.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!J.active) return;
+        report(CHECKPOINT_REQUEST, { href: location.href, title: document.title });
+        button.textContent = '\u2713 \u5df2\u8bb0\u5f55';
+        setTimeout(() => { button.textContent = '\u5173\u952e\u8282\u70b9'; }, 800);
+      });
+      box.append(dot, label, button);
+      box.addEventListener('click', (e) => e.stopPropagation());
+      box.addEventListener('contextmenu', (e) => e.stopPropagation());
+      document.body.appendChild(box);
     }
-    d.style.display = 'flex';
+    box.style.display = 'flex';
   }
-  J.setIndicator = function (show) {
-    const d = document.getElementById(INDICATOR_ID);
-    if (!d) { if (show) showIndicator(); return; }
-    d.style.display = show ? 'flex' : 'none';
+  J.setUiVisible = function (show) {
+    const box = document.getElementById(UI_ID);
+    if (box) box.style.display = show ? 'flex' : 'none';
   };
 
   on(document, 'click', (e) => onPointer(e, 'click'), true);
@@ -401,16 +401,14 @@ RECORDER_JS = r"""
   on(window, 'scroll', onScroll, true);
   on(window, 'pagehide', () => { flushAll(); report('page_leave', {}); });
 
-  // 本文档开始执行（整页跳转后的新文档也会发一条）
   const announce = () => report('page_enter', { title: clip(document.title, 120), referrer: document.referrer || '' });
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', announce, { once: true });
   } else {
     announce();
   }
-  showIndicator();
+  createUi();
 
-  // ---------- 卸载 ----------
   J.stop = function () {
     J.active = false;
     for (const [target, type, fn, opts] of J.handlers) target.removeEventListener(type, fn, opts);
@@ -419,8 +417,8 @@ RECORDER_JS = r"""
     J.timers.clear();
     clearInterval(flushTimer);
     if (window.open === J.openHack) window.open = origOpen;
-    const d = document.getElementById(INDICATOR_ID);
-    if (d) d.remove();
+    const box = document.getElementById(UI_ID);
+    if (box) box.remove();
     try { delete window.__jweaver; } catch (e) { window.__jweaver = undefined; }
   };
   J.openHack = window.open;
