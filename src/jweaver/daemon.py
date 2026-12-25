@@ -90,7 +90,6 @@ class RecorderDaemon:
         self.replied = asyncio.Event()
         self.result: dict = {}
         self._lock = asyncio.Lock()
-        self._event_lock = asyncio.Lock()
         self.step_screenshots = 0
 
 
