@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>jweaver 实验页</title>
+  <style>
+    body { font: 16px/1.6 -apple-system, sans-serif; padding: 24px; }
+    label { display: block; margin: 10px 0; }
+    button, input, select { font: inherit; }
+    #out { color: #1f6feb; }
+  </style>
+</head>
+<body>
+  <h1>jweaver 实验页</h1>
+  <form onsubmit="return false">
+    <label>用户名 <input id="name" name="username" placeholder="请输入用户名"></label>
+    <label>密码 <input id="pwd" name="password" type="password"></label>
+    <label>城市 <select id="city" name="city">
+      <option value="bj">北京</option>
+      <option value="sh">上海</option>
+    </select></label>
+    <label><input type="checkbox" id="agree" name="agree"> 同意条款</label>
+    <button type="button" id="btn">点我</button>
+  </form>
+  <p id="out"></p>
+  <a id="lnk" href="next.html">去第二页</a>
+  <script>
+    document.getElementById('btn').addEventListener('click', () => {
+      document.getElementById('out').textContent = '已点击';
+    });
+  </script>
+</body>
+</html>
