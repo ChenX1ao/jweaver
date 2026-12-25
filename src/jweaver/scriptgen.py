@@ -1,0 +1,633 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+from . import report
+from .locators import Locator, locator_candidates
+
+DEFAULT_OUTPUT_NAME = "generated_script.py"
+_SKIPPED_KINDS = {"session_start", "session_end", "page_enter", "page_leave"}
+_ACTION_KINDS = {"click", "contextmenu", "input", "change", "enter", "escape", "submit", "paste", "popup", "scroll"}
+
+
+@dataclass
+class Step:
+    kind: str
+    title: str
+    page: str
+    lines: list[str] = field(default_factory=list)
+    checkpoint: bool = False
+    seq: int = 0
+    t: int = 0
+
+
+def _is_page_url(url: str) -> bool:
+    return bool(url) and not url.startswith(("about:blank", "chrome-error://", "chrome://"))
+
+
+def _base_url(url: str) -> str:
+    parts = urlsplit(url)
+    if not parts.scheme or not parts.netloc:
+        return url
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
+
+
+def _event_name(event: dict) -> str:
+    el = event.get("el") if isinstance(event.get("el"), dict) else {}
+    for key in ("label", "ariaLabel"):
+        value = (el.get(key) or "").strip()
+        if value:
+            return value
+    text = (el.get("text") or "").strip()
+    if text:
+        return text
+    return (el.get("role") or el.get("tag") or event.get("type", "")).strip()
+
+
+def _initial_url(events: list[dict]) -> str:
+    first_action = next(
+        (index for index, event in enumerate(events) if event.get("type") in _ACTION_KINDS),
+        len(events),
+    )
+    for kind in ("navigation", "page_open", "page_enter"):
+        for event in events[:first_action]:
+            url = str(event.get("url") or "")
+            if event.get("type") == kind and _is_page_url(url):
+                return url
+    for event in events:
+        url = str(event.get("url") or "")
+        if _is_page_url(url):
+            return url
+    return ""
+
+
+def _title(event: dict) -> str:
+    kind = event.get("type", "")
+    name = _event_name(event)
+    if kind == "click":
+        return f"点击「{name}」" if name else "点击页面"
+    if kind == "contextmenu":
+        return f"右键点击「{name}」" if name else "右键点击页面"
+    if kind == "input":
+        value = "（已打码）" if event.get("masked") else str(event.get("value", ""))
+        return f"在「{name}」输入 {value}" if name else f"输入 {value}"
+    if kind == "change":
+        if event.get("checked") is not None:
+            return f"{'勾选' if event.get('checked') else '取消勾选'}「{name}」"
+        if event.get("selectedText"):
+            return f"在「{name}」选择 {event['selectedText']}"
+        if event.get("files"):
+            return f"在「{name}」选择文件 {', '.join(event['files'])}"
+        return f"在「{name}」改动"
+    if kind == "enter":
+        return f"在「{name}」按回车" if name else "按回车"
+    if kind == "escape":
+        return f"在「{name}」按 Esc" if name else "按 Esc"
+    if kind == "scroll":
+        return f"滚动到 x={event.get('x', 0)}, y={event.get('y', 0)}"
+    if kind == "page_open":
+        return f"打开标签页 {event.get('page', '')}：{event.get('url', '')}"
+    if kind == "page_close":
+        return f"关闭标签页 {event.get('page', '')}"
+    if kind == "checkpoint":
+        return f"关键节点「{event.get('label', '')}」"
+    if kind == "navigation":
+        return f"导航到 {event.get('url', '')}"
+    return kind
+
+
+def _specs(event: dict) -> list[Locator]:
+    return locator_candidates(event)
+
+
+def _spec_tuples(event: dict) -> list[tuple]:
+    return [
+        (candidate.kind, candidate.value, candidate.name)
+        for candidate in _specs(event)
+    ]
+
+
+def _page_line(page_id: str, url: str = "") -> str:
+    if url:
+        return f'    page = ensure_page(pages, context, {page_id!r}, {url!r})'
+    return f'    page = ensure_page(pages, context, {page_id!r})'
+
+
+def _click_lines(event: dict, page_id: str) -> list[str]:
+    lines = [_page_line(page_id)]
+    specs = _spec_tuples(event)
+    if specs:
+        lines.append("    target = wait_for_selector(page, [")
+        for spec in specs:
+            lines.append(f"        {spec!r},")
+        lines.append("    ])")
+        lines.append("    human_wait(page)")
+        if event.get("type") == "contextmenu":
+            lines.append('    target.click(button="right")')
+        elif event.get("clicks", 1) > 1:
+            lines.append("    target.dblclick()")
+        else:
+            lines.append("    target.click()")
+    else:
+        rect = (event.get("el") or {}).get("rect") or {}
+        try:
+            x = float(rect.get("x", 0)) + float(rect.get("width", 0)) / 2
+            y = float(rect.get("y", 0)) + float(rect.get("height", 0)) / 2
+        except (TypeError, ValueError):
+            return []
+        lines.append(f"    # 录制时没有可用定位符，按坐标点击")
+        lines.append(f"    page.mouse.click({x}, {y})")
+        lines.append("    human_wait(page)")
+    return lines
+
+
+def _input_lines(event: dict, page_id: str) -> list[str]:
+    lines = [_page_line(page_id)]
+    specs = _spec_tuples(event)
+    if not specs:
+        return []
+    lines.append("    target = wait_for_selector(page, [")
+    for spec in specs:
+        lines.append(f"        {spec!r},")
+    lines.append("    ])")
+    lines.append("    human_wait(page)")
+    if event.get("masked"):
+        label = _event_name(event)
+        lines.append(f"    target.fill(secret({label!r}))")
+    else:
+        lines.append(f"    target.fill({event.get('value', '')!r})")
+    return lines
+
+
+def _change_lines(event: dict, page_id: str) -> list[str]:
+    lines = [_page_line(page_id)]
+    specs = _spec_tuples(event)
+    if not specs:
+        return []
+    lines.append("    target = wait_for_selector(page, [")
+    for spec in specs:
+        lines.append(f"        {spec!r},")
+    lines.append("    ])")
+    lines.append("    human_wait(page)")
+    if event.get("checked") is not None:
+        lines.append(f"    target.set_checked({bool(event.get('checked'))!r})")
+    elif event.get("selectedText"):
+        lines.append(f"    target.select_option(label={event['selectedText']!r})")
+    elif event.get("files"):
+        lines.append(f"    target.set_input_files({event['files']!r})")
+    else:
+        lines.append(f"    target.fill({event.get('value', '')!r})")
+    return lines
+
+
+def _key_lines(event: dict, page_id: str, key: str) -> list[str]:
+    lines = [_page_line(page_id)]
+    specs = _spec_tuples(event)
+    if specs:
+        lines.append("    target = wait_for_selector(page, [")
+        for spec in specs:
+            lines.append(f"        {spec!r},")
+        lines.append("    ])")
+        lines.append("    human_wait(page)")
+        lines.append(f"    target.press({key!r})")
+    else:
+        lines.append(f"    page.keyboard.press({key!r})")
+        lines.append("    human_wait(page)")
+    return lines
+
+
+def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str, int], dict[str, str]]:
+    steps: list[Step] = [
+        Step(
+            "open",
+            "打开起始页",
+            "p1",
+            [_page_line("p1", base_url), "    human_wait(page)"],
+            seq=events[0].get("seq", 0) if events else 0,
+            t=events[0].get("t", 0) if events else 0,
+        )
+    ]
+    skipped: dict[str, int] = {}
+    secret_env: dict[str, str] = {}
+    used_env: set[str] = set()
+    for event in events:
+        if event.get("masked"):
+            label = _event_name(event) or "INPUT"
+            base = re.sub(r"[^0-9A-Za-z]+", "_", label).strip("_").upper()
+            if not base:
+                base = str(len(used_env) + 1)
+            env = f"JWEAVER_INPUT_{base}"
+            suffix = 2
+            while env in used_env:
+                env = f"JWEAVER_INPUT_{base}_{suffix}"
+                suffix += 1
+            used_env.add(env)
+            secret_env[label] = env
+
+    current_event: dict = {}
+
+    def add(step: Step) -> None:
+        step.seq = current_event.get("seq", 0)
+        step.t = current_event.get("t", 0)
+        steps.append(step)
+
+    last_action_ms: int | None = None
+    initial_page = "p1"
+    skipped_initial_page = False
+    used_pages = {
+        str(event.get("page") or initial_page)
+        for event in events
+        if event.get("type") in _ACTION_KINDS or event.get("type") == "checkpoint"
+    }
+    for event in events:
+        current_event = event
+        kind = event.get("type", "")
+        page_id = str(event.get("page") or initial_page)
+        if kind in _SKIPPED_KINDS:
+            continue
+        if kind == "page_open":
+            if page_id == initial_page and not skipped_initial_page:
+                skipped_initial_page = True
+                continue
+            if page_id not in used_pages:
+                continue
+            add(Step("page_open", _title(event), page_id, [
+                _page_line(page_id, event.get("url", "")),
+                "    human_wait(page)",
+            ]))
+            last_action_ms = event.get("t")
+            continue
+        if kind == "page_close":
+            add(Step("page_close", _title(event), page_id, [
+                f"    page = pages.pop({page_id!r}, None)",
+                "    if page is not None:",
+                "        page.close()",
+            ]))
+            last_action_ms = event.get("t")
+            continue
+        if kind == "checkpoint":
+            url = event.get("url", "")
+            title = event.get("title", "")
+            add(Step("checkpoint", _title(event), page_id, [
+                _page_line(page_id),
+                f"    checkpoint(page, {event.get('label', '')!r}, expected_url={url!r}, expected_title={title!r})",
+            ], checkpoint=True))
+            continue
+        if kind == "click":
+            add(Step("click", _title(event), page_id, _click_lines(event, page_id)))
+            last_action_ms = event.get("t")
+            continue
+        if kind == "contextmenu":
+            add(Step("contextmenu", _title(event), page_id, _click_lines(event, page_id)))
+            last_action_ms = event.get("t")
+            continue
+        if kind == "input":
+            add(Step("input", _title(event), page_id, _input_lines(event, page_id)))
+            last_action_ms = event.get("t")
+            continue
+        if kind == "change":
+            add(Step("change", _title(event), page_id, _change_lines(event, page_id)))
+            last_action_ms = event.get("t")
+            continue
+        if kind == "enter":
+            add(Step("enter", _title(event), page_id, _key_lines(event, page_id, "Enter")))
+            last_action_ms = event.get("t")
+            continue
+        if kind == "escape":
+            add(Step("escape", _title(event), page_id, _key_lines(event, page_id, "Escape")))
+            last_action_ms = event.get("t")
+            continue
+        if kind == "scroll":
+            x, y = _int(event.get("x", 0)), _int(event.get("y", 0))
+            add(Step("scroll", _title(event), page_id, [
+                _page_line(page_id),
+                f"    page.evaluate({'window.scrollTo(%d, %d)' % (x, y)!r})",
+                "    human_wait(page)",
+            ]))
+            last_action_ms = event.get("t")
+            continue
+        if kind == "navigation":
+            url = event.get("url", "")
+            if not _is_page_url(url):
+                continue
+            if _base_url(url) == base_url:
+                continue
+
+            if last_action_ms is not None and isinstance(event.get("t"), int) and event["t"] - last_action_ms <= 2000:
+                continue
+            add(Step("navigation", _title(event), page_id, [
+                _page_line(page_id),
+                f"    target_url = {url!r}",
+                '    if not page.url.split("?", 1)[0].startswith(target_url.split("?", 1)[0]):',
+                '        page.goto(target_url, wait_until="domcontentloaded", timeout=TIMEOUT_MS)',
+                "    human_wait(page)",
+            ]))
+            continue
+        skipped[kind] = skipped.get(kind, 0) + 1
+
+    return steps, skipped, secret_env
+
+
+def _int(value: object) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+_HEADER = '''#!/usr/bin/env python3
+"""jweaver 自动生成的 Playwright 脚本。
+
+会话：{session_id}
+生成时间：{generated_at}
+运行：python {script_name}
+依赖：pip install playwright
+
+说明：
+- 默认连接正在运行的 jweaver 浏览器（CDP_ENDPOINT）。
+- 把 CDP_ENDPOINT 留空，脚本会自己启动一个浏览器（HEADLESS 生效）。
+- 每一步都先按优先级找元素（wait_for_selector），再做随机等待。
+- 关键节点会断言 URL/标题并截图；失败时自动截图并给出清晰报错。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import re
+import sys
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+# ============================ 配置 ============================
+CDP_ENDPOINT = {cdp_endpoint!r}
+BASE_URL = {base_url!r}
+TIMEOUT_MS = 10_000
+HEADLESS = {headless!r}
+WAIT_MIN = {wait_min!r}
+WAIT_MAX = {wait_max!r}
+ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts" / time.strftime("%Y%m%d_%H%M%S")
+SECRET_ENV = {secret_env!r}
+# =============================================================
+
+CHECKPOINTS = []
+
+
+def safe_name(text):
+    return re.sub(r'[\\\\/:*?"<>|\\x00-\\x1f\\s]+', "_", str(text)).strip("._")[:40] or "checkpoint"
+
+
+def human_wait(page):
+    seconds = random.uniform(WAIT_MIN, WAIT_MAX)
+    page.wait_for_timeout(seconds * 1000)
+    return seconds
+
+
+def handle_dialog(dialog):
+    print(f"[弹窗] {{dialog.type}}: {{dialog.message}}")
+    dialog.dismiss()  # 需要自动点「确定」时改成 dialog.accept()
+
+
+def ensure_page(pages, context, page_id, url=""):
+    page = pages.get(page_id)
+    if page is None:
+        page = context.new_page()
+        page.set_default_timeout(TIMEOUT_MS)
+        page.on("dialog", handle_dialog)
+        pages[page_id] = page
+        if url:
+            page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
+    return page
+
+
+def make_locator(page, spec):
+    kind, value, name = spec
+    if kind == "role":
+        return page.get_by_role(value, name=name, exact=True)
+    if kind == "label":
+        return page.get_by_label(value, exact=True)
+    if kind == "placeholder":
+        return page.get_by_placeholder(value, exact=True)
+    if kind == "testid":
+        if name == "data-testid":
+            return page.get_by_test_id(value)
+        return page.locator(f"[{{name}}={{json.dumps(value)}}]")
+    if kind == "data":
+        return page.locator(f"[{{name}}={{json.dumps(value)}}]")
+    if kind == "text":
+        return page.get_by_text(value, exact=True)
+    if kind == "css":
+        return page.locator(value)
+    if kind == "xpath":
+        return page.locator("xpath=" + value)
+    raise ValueError(f"未知定位方式：{{kind}}")
+
+
+def wait_for_selector(page, specs):
+    """按优先级尝试定位符，返回第一个可见的 locator。"""
+    errors = []
+    for spec in specs:
+        try:
+            locator = make_locator(page, spec).first
+            locator.wait_for(state="visible", timeout=TIMEOUT_MS)
+            return locator
+        except Exception as exc:
+            errors.append(f"{{spec[0]}}: {{exc}}")
+    raise RuntimeError("元素未出现（已按优先级尝试 %d 种定位方式）：%s" % (len(specs), "; ".join(errors)))
+
+
+def secret(label):
+    env = SECRET_ENV.get(label)
+    if not env:
+        raise RuntimeError(f"录制时这个输入被打了码：{{label!r}}")
+    value = os.environ.get(env, "")
+    if not value:
+        raise RuntimeError(f"请先设置环境变量 {{env}}（录制时输入已打码，脚本不保存明文）")
+    return value
+
+
+def screenshot_failure(page, step):
+    ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+    path = ARTIFACTS_DIR / f"failed_{{step:02d}}.png"
+    try:
+        page.screenshot(path=str(path), full_page=True)
+    except Exception:
+        return None
+    return path
+
+
+def checkpoint(page, label, expected_url="", expected_title=""):
+    actual_url = page.url
+    if expected_url and not actual_url.split("?", 1)[0].startswith(expected_url.split("?", 1)[0]):
+        raise AssertionError(f"关键节点「{{label}}」URL 不符：期望 {{expected_url}}，实际 {{actual_url}}")
+    if expected_title and page.title() != expected_title:
+        raise AssertionError(f"关键节点「{{label}}」标题不符：期望 {{expected_title!r}}，实际 {{page.title()!r}}")
+    ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+    path = ARTIFACTS_DIR / f"{{len(CHECKPOINTS) + 1:02d}}_{{safe_name(label)}}.png"
+    page.screenshot(path=str(path), full_page=True)
+    CHECKPOINTS.append({{"label": label, "screenshot": str(path), "url": actual_url}})
+    print(f"[关键节点] {{label}} → {{path}}")
+    return str(path)
+
+
+def connect(pw):
+    if CDP_ENDPOINT:
+        browser = pw.chromium.connect_over_cdp(CDP_ENDPOINT, no_defaults=True)
+        context = browser.contexts[0] if browser.contexts else browser.new_context()
+        return browser, context, False
+    browser = pw.chromium.launch(headless=HEADLESS)
+    return browser, browser.new_context(), True
+
+
+def run_step(number, title, func, pages, context):
+    print(f"[步骤 {{number}}] {{title}}")
+    try:
+        func(pages, context)
+    except Exception as exc:
+        page = next(reversed(pages.values()), None)
+        shot = screenshot_failure(page, number) if page else None
+        print(f"步骤 {{number}} 失败：{{exc}}", file=sys.stderr)
+        if shot:
+            print(f"失败截图：{{shot}}", file=sys.stderr)
+        raise SystemExit(1)
+'''
+
+_FOOTER = '''
+
+STEPS = [
+{step_list}
+]
+
+
+def main() -> int:
+    ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as pw:
+        browser, context, own = connect(pw)
+        pages = {{}}
+        try:
+            for number, title, func in STEPS:
+                run_step(number, title, func, pages, context)
+            print(f"完成：{{len(STEPS)}} 步，{{len(CHECKPOINTS)}} 个关键节点；证据在 {{ARTIFACTS_DIR}}")
+            return 0
+        finally:
+            if own:
+                browser.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
+
+
+def render_script(
+    *,
+    session_id: str,
+    script_name: str,
+    steps: list[Step],
+    base_url: str,
+    cdp_endpoint: str,
+    wait_min: float,
+    wait_max: float,
+    headless: bool,
+    secret_env: dict[str, str],
+    skipped: dict[str, int],
+) -> str:
+    generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    header = _HEADER.format(
+        session_id=session_id,
+        generated_at=generated_at,
+        script_name=script_name,
+        cdp_endpoint=cdp_endpoint,
+        base_url=base_url,
+        wait_min=wait_min,
+        wait_max=wait_max,
+        headless=headless,
+        secret_env=secret_env,
+    )
+    functions: list[str] = []
+    step_list: list[str] = []
+    for index, step in enumerate(steps, 1):
+        function_name = f"step_{index:02d}"
+        comment = f"    # 步骤 {index}：{step.title}  (seq={step.seq}, {report.fmt_clock(step.t)})"
+        functions.append(f"def {function_name}(pages, context):")
+        functions.append(comment)
+        functions.extend(step.lines or ["    pass"])
+        functions.append("")
+        functions.append("")
+        step_list.append(f"    ({index}, {step.title!r}, {function_name}),")
+    skipped_note = ""
+    if skipped:
+        skipped_note = (
+            "\n# 未生成动作的事件（录制里出现，但回放时由页面/浏览器自己触发）：\n"
+            + "\n".join(f"# - {kind}: {count} 条" for kind, count in sorted(skipped.items()))
+            + "\n"
+        )
+    return (
+        header
+        + "\n\n"
+        + "\n".join(functions)
+        + skipped_note
+        + _FOOTER.format(step_list="\n".join(step_list))
+    )
+
+
+def generate_script(
+    session_dir: str | Path,
+    output: str | Path | None = None,
+    base_url: str | None = None,
+    cdp_endpoint: str | None = None,
+    wait_min: float = 0.6,
+    wait_max: float = 1.8,
+    headless: bool = False,
+) -> dict:
+    directory = Path(session_dir).expanduser()
+    events = report.read_events(directory)
+    if not events:
+        raise ValueError(f"{directory} 里没有 {report.EVENTS_FILE}，这不是一个录制会话目录")
+    manifest = report.build_manifest(directory)
+    if base_url is None:
+        base_url = _base_url(_initial_url(events))
+    if not base_url:
+        raise ValueError("无法确定起始页，请用 --base-url 指定")
+    if wait_min < 0 or wait_max < wait_min:
+        raise ValueError("随机等待范围不合法：需要 0 <= wait_min <= wait_max")
+    steps, skipped, secret_env = build_steps(events, base_url)
+    script_path = Path(output).expanduser() if output else directory / DEFAULT_OUTPUT_NAME
+    if script_path.is_dir():
+        script_path = script_path / DEFAULT_OUTPUT_NAME
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    code = render_script(
+        session_id=manifest["session_id"],
+        script_name=script_path.name,
+        steps=steps,
+        base_url=base_url,
+        cdp_endpoint=cdp_endpoint or "http://127.0.0.1:9821",
+        wait_min=wait_min,
+        wait_max=wait_max,
+        headless=headless,
+        secret_env=secret_env,
+        skipped=skipped,
+    )
+    compile(code, str(script_path), "exec")
+    script_path.write_text(code, encoding="utf-8")
+    return {
+        "session_id": manifest["session_id"],
+        "session_dir": str(directory),
+        "script": str(script_path),
+        "base_url": base_url,
+        "cdp_endpoint": cdp_endpoint or "http://127.0.0.1:9821",
+        "steps": len(steps),
+        "checkpoints": sum(1 for step in steps if step.checkpoint),
+        "skipped": skipped,
+    }
+
+
+__all__ = ["Step", "build_steps", "generate_script", "render_script"]
