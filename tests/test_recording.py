@@ -123,6 +123,39 @@ def test_reports_are_written_and_link_step_evidence(tmp_path: Path) -> None:
     assert 'href="screenshots/step_0003_click.png"' in html
 
 
+def test_timeline_marks_echo_events_without_dropping_evidence(tmp_path: Path) -> None:
+    session = RecordingSession(tmp_path / "s1", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url="https://shop.test/", title="商城", t=1_100)
+    name = {"tag": "input", "id": "name", "type": "text", "role": "textbox", "label": "用户名", "attrs": {}}
+    session.emit("input", page="p1", url="https://shop.test/", el=name, value="小明", t=2_000)
+    change = session.emit("change", page="p1", url="https://shop.test/", el=name, value="小明", t=3_000)
+    session.write_evidence(change["seq"], screenshot="screenshots/step_0004_change.png", dom="dom/step_0004_change.html")
+    session.emit("session_end", t=4_000)
+    session.close()
+
+    manifest = report.write_reports(tmp_path / "s1", {"port": 9821})
+    assert manifest["event_count"] == 5
+    markdown = (tmp_path / "s1" / "timeline.md").read_text(encoding="utf-8")
+    assert (
+        '| 4 | 00:02 | p1 | 改动 | 输入框「用户名」 = "小明" | 同一次输入 | '
+        "[截图](screenshots/step_0004_change.png) [DOM](dom/step_0004_change.html) |"
+    ) in markdown
+    assert "原始事件、截图和 DOM 都保留" in markdown
+    html = (tmp_path / "s1" / "timeline.html").read_text(encoding="utf-8")
+    assert 'class="echo"' in html
+    assert "同一次输入" in html
+
+
+def test_select_label_excludes_option_text() -> None:
+    event = {
+        "type": "change",
+        "el": {"tag": "select", "role": "combobox", "label": "城市 北京 上海", "text": "北京 上海"},
+        "selectedText": "上海",
+    }
+    assert report.summarize(event) == ("选择", "下拉框「城市」 → 上海")
+
+
 def test_html_report_escapes_page_text(tmp_path: Path) -> None:
     events = [{"seq": 1, "t": 5_000, "type": "click", "page": "p1", "url": "https://x.test/", "el": {"tag": "button", "text": "<script>alert(1)</script>"}}]
     page = report.render_html({"session_id": "s", "duration_ms": 0, "pages": [], "event_count": 1, "checkpoints": []}, events)

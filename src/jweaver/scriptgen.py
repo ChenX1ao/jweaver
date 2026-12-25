@@ -8,7 +8,8 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from . import report
-from .locators import Locator, locator_candidates
+from .echoes import find_echoes
+from .locators import Locator, clean_select_label, locator_candidates
 
 DEFAULT_OUTPUT_NAME = "generated_script.py"
 _SKIPPED_KINDS = {"session_start", "session_end", "page_enter", "page_leave"}
@@ -42,7 +43,10 @@ def _event_name(event: dict) -> str:
     for key in ("label", "ariaLabel"):
         value = (el.get(key) or "").strip()
         if value:
-            return value
+            if el.get("tag") == "select":
+                value = clean_select_label(value, el.get("text"))
+            if value:
+                return value
     text = (el.get("text") or "").strip()
     if text:
         return text
@@ -202,6 +206,7 @@ def _key_lines(event: dict, page_id: str, key: str) -> list[str]:
 
 
 def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str, int], dict[str, str]]:
+    echoes = find_echoes(events)
     steps: list[Step] = [
         Step(
             "open",
@@ -216,7 +221,7 @@ def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str
     secret_env: dict[str, str] = {}
     used_env: set[str] = set()
     for event in events:
-        if event.get("masked"):
+        if event.get("masked") and event.get("seq") not in echoes:
             label = _event_name(event) or "INPUT"
             base = re.sub(r"[^0-9A-Za-z]+", "_", label).strip("_").upper()
             if not base:
@@ -249,6 +254,9 @@ def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str
         kind = event.get("type", "")
         page_id = str(event.get("page") or initial_page)
         if kind in _SKIPPED_KINDS:
+            continue
+        if event.get("seq") in echoes:
+            skipped[kind] = skipped.get(kind, 0) + 1
             continue
         if kind == "page_open":
             if page_id == initial_page and not skipped_initial_page:
@@ -566,7 +574,7 @@ def render_script(
     skipped_note = ""
     if skipped:
         skipped_note = (
-            "\n# 未生成动作的事件（录制里出现，但回放时由页面/浏览器自己触发）：\n"
+            "\n# 未生成动作的事件（录制里出现，但回放时不需要单独执行）：\n"
             + "\n".join(f"# - {kind}: {count} 条" for kind, count in sorted(skipped.items()))
             + "\n"
         )

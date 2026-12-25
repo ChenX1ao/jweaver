@@ -79,11 +79,20 @@ RECORDER_JS = r"""
     return clip(el.innerText != null ? el.innerText : el.textContent, 80);
   }
   function labelOf(el) {
-    if (el.labels && el.labels.length) return clip(el.labels[0].innerText, 60);
-    for (let p = el.parentElement, i = 0; p && i < 3; p = p.parentElement, i++) {
-      if (p.tagName === 'LABEL') return clip(p.innerText, 60);
+    let label = null;
+    if (el.labels && el.labels.length) label = el.labels[0];
+    if (!label) {
+      for (let p = el.parentElement, i = 0; p && i < 3; p = p.parentElement, i++) {
+        if (p.tagName === 'LABEL') { label = p; break; }
+      }
     }
-    return '';
+    if (!label) return '';
+    if (el.tagName === 'SELECT') {
+      const clone = label.cloneNode(true);
+      clone.querySelectorAll('select').forEach((node) => node.remove());
+      return clip(clone.textContent || '', 60);
+    }
+    return clip(label.innerText != null ? label.innerText : label.textContent, 60);
   }
   function roleOf(el) {
     const explicit = el.getAttribute('role');

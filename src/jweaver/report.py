@@ -5,6 +5,9 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from .echoes import find_echoes
+from .locators import clean_select_label
+
 EVENTS_FILE = "events.jsonl"
 MANIFEST_FILE = "manifest.json"
 SCHEMA_VERSION = 2
@@ -63,8 +66,12 @@ def _target(el: dict | None) -> str:
         return ""
     role, text = el.get("role") or "", el.get("text") or ""
     for key in ("label", "ariaLabel"):
-        if el.get(key):
-            return f"{_ROLE_NAMES.get(role, role)}「{el[key]}」" if role in _FORM_ROLES else str(el[key])
+        value = (el.get(key) or "").strip()
+        if value:
+            if el.get("tag") == "select":
+                value = clean_select_label(value, text)
+            if value:
+                return f"{_ROLE_NAMES.get(role, role)}「{value}」" if role in _FORM_ROLES else value
     if text and not text.endswith(_ELLIPSIS):
         return f"{role}「{text}」" if role else f"「{text}」"
     if role:
@@ -227,20 +234,24 @@ def _rel(path: str, session_id: str) -> str:
 
 def _rows(events: list[dict], session_id: str) -> list[tuple]:
     base = _base(events)
+    echoes = find_echoes(events)
     rows = []
     for event in events:
         kind = event.get("type", "")
         if kind in _HIDDEN:
             continue
         action, detail = summarize(event)
+        seq = event.get("seq", "")
+        note = echoes.get(seq, "") if isinstance(seq, int) else ""
         rows.append(
             (
-                event.get("seq", ""),
+                seq,
                 fmt_elapsed(event.get("t", base) - base),
                 event.get("page", ""),
                 kind,
                 action,
                 detail,
+                note,
                 _rel(event.get("screenshot") or "", session_id),
                 _rel(event.get("dom") or "", session_id),
             )
@@ -288,14 +299,34 @@ def render_markdown(manifest: dict, events: list[dict]) -> str:
     if not rows:
         lines += ["这次录制没有记录到任何操作。", ""]
         return "\n".join(lines)
-    lines += [
-        "| # | 时间 | 标签页 | 操作 | 详情 | 证据 |",
-        "|---|---|---|---|---|---|",
-    ]
-    for seq, elapsed, page, _kind, action, detail, shot, dom in rows:
-        lines.append(
-            f"| {seq} | {elapsed} | {_md(page)} | {_md(action)} | {_md(detail)} | {_evidence_md(shot, dom)} |"
-        )
+    has_notes = any(row[6] for row in rows)
+    if has_notes:
+        lines += [
+            "备注里标了「同一次输入/点击/选择」的事件，是浏览器随同一次用户操作自动触发的；"
+            "原始事件、截图和 DOM 都保留，生成脚本时跳过。",
+            "",
+        ]
+    if has_notes:
+        lines += [
+            "| # | 时间 | 标签页 | 操作 | 详情 | 备注 | 证据 |",
+            "|---|---|---|---|---|---|---|",
+        ]
+    else:
+        lines += [
+            "| # | 时间 | 标签页 | 操作 | 详情 | 证据 |",
+            "|---|---|---|---|---|---|",
+        ]
+    for seq, elapsed, page, _kind, action, detail, note, shot, dom in rows:
+        if has_notes:
+            lines.append(
+                f"| {seq} | {elapsed} | {_md(page)} | {_md(action)} | {_md(detail)} | "
+                f"{_md(note or '-')} | {_evidence_md(shot, dom)} |"
+            )
+        else:
+            lines.append(
+                f"| {seq} | {elapsed} | {_md(page)} | {_md(action)} | {_md(detail)} | "
+                f"{_evidence_md(shot, dom)} |"
+            )
     return "\n".join(lines) + "\n"
 
 
@@ -311,6 +342,7 @@ _CSS = (
     ".shot img{width:100%;border:1px solid #eceef1;border-radius:4px;display:block}"
     ".shot div{font-size:13px;margin-top:6px;word-break:break-all}code{font-size:12px;"
     "background:#f0f2f5;padding:1px 4px;border-radius:3px}a{color:#1f6feb}"
+    ".note{color:#8f959e;margin:0 0 8px}.echo td{color:#8f959e}"
 )
 
 
@@ -339,21 +371,34 @@ def render_html(manifest: dict, events: list[dict]) -> str:
                 f"<span class=\"n\">{e(str(cp.get('page', '')))} · {e(str(cp.get('url', '')))}</span></div></div>"
             )
         out.append("</div>")
-    out.append("<h2>操作明细</h2><table><tr><th>#</th><th>时间</th><th>标签页</th>"
-               "<th>操作</th><th>详情</th><th>证据</th></tr>")
     rows = _rows(events, session_id)
+    out.append("<h2>操作明细</h2>")
+    has_notes = any(row[6] for row in rows)
+    if has_notes:
+        out.append(
+            "<p class=\"note\">备注里标了「同一次输入/点击/选择」的事件，是浏览器随同一次用户操作自动触发的；"
+            "原始事件、截图和 DOM 都保留，生成脚本时跳过。</p>"
+        )
+    header = "<th>#</th><th>时间</th><th>标签页</th><th>操作</th><th>详情</th>"
+    if has_notes:
+        header += "<th>备注</th>"
+    header += "<th>证据</th>"
+    out.append(f"<table><tr>{header}</tr>")
     if not rows:
-        out.append("<tr><td colspan=\"6\">这次录制没有记录到任何操作。</td></tr>")
-    for seq, elapsed, page, _kind, action, detail, shot, dom in rows:
+        out.append(f"<tr><td colspan=\"{7 if has_notes else 6}\">这次录制没有记录到任何操作。</td></tr>")
+    for seq, elapsed, page, _kind, action, detail, note, shot, dom in rows:
         links = []
         if shot:
             links.append(f"<a href=\"{e(shot)}\">截图</a>")
         if dom:
             links.append(f"<a href=\"{e(dom)}\">DOM</a>")
         evidence = " ".join(links) or "-"
+        row_class = " class=\"echo\"" if note else ""
+        note_cell = f"<td>{e(note)}</td>" if has_notes else ""
         out.append(
-            f"<tr><td class=\"n\">{e(str(seq))}</td><td class=\"n\">{e(elapsed)}</td><td>{e(str(page))}</td>"
-            f"<td>{e(action)}</td><td>{e(detail)}</td><td>{evidence}</td></tr>"
+            f"<tr{row_class}><td class=\"n\">{e(str(seq))}</td><td class=\"n\">{e(elapsed)}</td>"
+            f"<td>{e(str(page))}</td><td>{e(action)}</td><td>{e(detail)}</td>"
+            f"{note_cell}<td>{evidence}</td></tr>"
         )
     out.append("</table></main></body></html>")
     return "\n".join(out)

@@ -29,6 +29,16 @@ def _css_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def clean_select_label(label: str, text: object) -> str:
+    options = " ".join(str(text or "").split())
+    if not options:
+        return label
+    cleaned = " ".join(label.split())
+    if options in cleaned:
+        cleaned = cleaned.replace(options, "")
+    return " ".join(cleaned.split())
+
+
 def _attr_selector(attr: str, value: str) -> str:
     return f"[{attr}={_css_string(value)}]"
 
@@ -37,7 +47,10 @@ def _accessible_name(el: dict) -> str:
     for key in ("label", "ariaLabel"):
         value = (el.get(key) or "").strip()
         if value:
-            return value
+            if el.get("tag") == "select":
+                value = clean_select_label(value, el.get("text"))
+            if value:
+                return value
     role = el.get("role") or ""
     text = (el.get("text") or "").strip()
     if role in _NAMED_ROLES:
@@ -140,4 +153,4 @@ def suggest_locators(event: dict) -> list[str]:
     return out[:5]
 
 
-__all__ = ["Locator", "locator_candidates", "suggest_locators"]
+__all__ = ["Locator", "clean_select_label", "locator_candidates", "suggest_locators"]

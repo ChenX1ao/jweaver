@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -26,6 +27,12 @@ class _Handler(SimpleHTTPRequestHandler):
         pass
 
 
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
 @pytest.fixture
 def site_server():
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Handler, directory=str(FIXTURES)))
@@ -41,7 +48,7 @@ def site_server():
 @pytest.fixture
 def chrome():
     home = Path(tempfile.mkdtemp(prefix="jweaver-e2e-"))
-    port = int(os.environ.get("JWEAVER_E2E_PORT", "9821"))
+    port = int(os.environ.get("JWEAVER_E2E_PORT") or _free_port())
     yield home, port
     shutil.rmtree(home, ignore_errors=True)
 
@@ -120,9 +127,17 @@ def test_full_recording_to_generated_script(site_server: str, chrome) -> None:
         assert click_evidence
         assert (session_dir / click_evidence[0]["screenshot"]).is_file()
         assert (session_dir / click_evidence[0]["dom"]).is_file()
+        name_changes = [
+            event
+            for event in events
+            if event["type"] == "change" and (event.get("el") or {}).get("id") == "name"
+        ]
+        assert name_changes
+        assert any(item["seq"] == name_changes[0]["seq"] for item in evidence)
 
         timeline = (session_dir / "timeline.md").read_text(encoding="utf-8")
         assert "关键节点" in timeline and checkpoints[0]["label"] in timeline
+        assert "同一次输入" in timeline and "同一次点击" in timeline
 
         generated = _cli(
             home,
@@ -137,7 +152,13 @@ def test_full_recording_to_generated_script(site_server: str, chrome) -> None:
             "0.15",
         )
         script = Path(generated["script"])
-        assert script.is_file() and generated["steps"] >= 5
+        assert script.is_file() and generated["steps"] == 8
+        code = script.read_text(encoding="utf-8")
+        assert "# 步骤 3：在「用户名」输入 小明" in code
+        assert "在「用户名」改动" not in code
+        assert "# 步骤 4：点击「同意条款」" in code
+        assert "勾选「同意条款」" not in code
+        assert "# 步骤 5：在「城市」选择 上海" in code
         run = subprocess.run(
             [sys.executable, str(script)],
             capture_output=True,
@@ -146,9 +167,103 @@ def test_full_recording_to_generated_script(site_server: str, chrome) -> None:
             env={**os.environ, "JWEAVER_INPUT_1": "not-used"},
         )
         assert run.returncode == 0, run.stdout + run.stderr
-        assert "完成：" in run.stdout
+        assert "完成：8 步" in run.stdout
         artifacts = list((session_dir / "artifacts").glob("*/*.png"))
         assert artifacts
+    finally:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        time.sleep(0.8)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def test_human_typing_and_label_click_generate_one_step_each(site_server: str, chrome) -> None:
+    home, port = chrome
+    launched = _cli(home, port, "launch", site_server)
+    assert launched["ready"] and launched["cdp_endpoint"] == f"http://127.0.0.1:{port}"
+    pid = launched["pid"]
+    try:
+        started = _cli(home, port, "record", "start", "--name", "human")
+        assert started["started"] is True
+
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            context = browser.contexts[0]
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(site_server)
+            page.wait_for_selector("#name")
+            page.focus("#name")
+            cdp = context.new_cdp_session(page)
+            for char in "小明":
+                cdp.send("Input.insertText", {"text": char})
+                time.sleep(0.08)
+            page.wait_for_timeout(700)
+            label = page.locator("label").filter(has_text="同意条款")
+            box = label.bounding_box()
+            assert box is not None
+            page.mouse.click(box["x"] + box["width"] - 8, box["y"] + box["height"] / 2)
+            page.wait_for_timeout(300)
+            page.click("#btn")
+            page.wait_for_selector("#__jweaver_ui button")
+            page.locator("#__jweaver_ui span").nth(1).click()
+            page.click("#__jweaver_ui button")
+            page.wait_for_timeout(600)
+
+        time.sleep(1.5)
+        live = _cli(home, port, "record", "status")
+        assert live["recording"] is True
+        assert live["counts"].get("input", 0) == 1
+        assert live["counts"].get("change", 0) == 2
+        assert live["counts"].get("click", 0) == 3
+        assert live["counts"].get("checkpoint", 0) >= 1
+
+        stopped = _cli(home, port, "record", "stop")
+        session_dir = Path(stopped["session_dir"])
+        events = _events(session_dir)
+        name_changes = [
+            event
+            for event in events
+            if event["type"] == "change" and (event.get("el") or {}).get("id") == "name"
+        ]
+        assert name_changes
+        evidence = _evidence(session_dir)
+        assert any(item["seq"] == name_changes[0]["seq"] for item in evidence)
+
+        generated = _cli(
+            home,
+            port,
+            "generate",
+            str(session_dir),
+            "--cdp-endpoint",
+            f"http://127.0.0.1:{port}",
+            "--wait-min",
+            "0.05",
+            "--wait-max",
+            "0.15",
+        )
+        script = Path(generated["script"])
+        assert script.is_file() and generated["steps"] == 5
+        code = script.read_text(encoding="utf-8")
+        assert "# 步骤 2：在「用户名」输入 小明" in code
+        assert "在「用户名」改动" not in code
+        assert "# 步骤 3：点击「同意条款」" in code
+        assert "勾选「同意条款」" not in code
+        run = subprocess.run(
+            [sys.executable, str(script)],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env={**os.environ, "JWEAVER_INPUT_1": "not-used"},
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "完成：5 步" in run.stdout
     finally:
         try:
             os.kill(pid, signal.SIGTERM)
