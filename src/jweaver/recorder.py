@@ -1,18 +1,12 @@
-"""录制客户端：`jweaver record start / status / checkpoint / stop` 背后的实现。
-
-start 负责把守护进程拉到后台并等它就绪；其余命令只是通过控制通道递话。
-"""
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from . import report
-from .cdp import version
+from .browser import is_ready
 from .config import Config
 from .control import ControlError, send_command
 from .session import new_session_dir
@@ -21,25 +15,15 @@ START_TIMEOUT = 20.0
 
 
 class RecordError(Exception):
-    """录制相关操作失败（给用户看的错误）。"""
-
-
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    pass
 
 
 def _forget(cfg: Config) -> None:
-    """清掉过期的状态：守护进程已不在，状态文件和 socket 却留了下来。"""
     cfg.state_path.unlink(missing_ok=True)
     cfg.socket_path.unlink(missing_ok=True)
 
 
 def active(cfg: Config) -> dict | None:
-    """当前是否有录制在进行。返回 {"state":…, "stats":…}，没有则返回 None。"""
     if not cfg.state_path.is_file():
         return None
     try:
@@ -71,11 +55,10 @@ def _tail(path: Path, lines: int = 8) -> str:
         return "(没有日志)"
 
 
-def start(cfg: Config, name: str | None = None, lang: str = "zh", timeout: float = START_TIMEOUT) -> dict:
-    """后台拉起录制守护进程，等它就绪后返回实时状态。"""
-    if version(cfg.port) is None:
+def start(cfg: Config, name: str | None = None, timeout: float = START_TIMEOUT) -> dict:
+    if not is_ready(cfg):
         raise RecordError(
-            f"调试端口 {cfg.port} 没有响应：请先用 `jweaver launch` 启动 jweaver 浏览器"
+            f"调试端口 {cfg.port} 上没有 jweaver 浏览器：请先用 `jweaver launch` 启动"
         )
     current = active(cfg)
     if current is not None:
@@ -99,11 +82,9 @@ def start(cfg: Config, name: str | None = None, lang: str = "zh", timeout: float
         str(cfg.socket_path),
         "--state",
         str(cfg.state_path),
-        "--lang",
-        lang,
     ]
     with open(log_path, "w", encoding="utf-8") as log:
-        child = subprocess.Popen(  # 独立会话：终端关了它也继续录
+        child = subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
             stdout=log,
@@ -113,7 +94,7 @@ def start(cfg: Config, name: str | None = None, lang: str = "zh", timeout: float
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if child.poll() is not None:
-            break  # 守护进程自己退出了：多半是浏览器连不上
+            break
         try:
             stats = send_command(cfg.socket_path, {"cmd": "ping"}, timeout=2)
         except ControlError:
@@ -123,21 +104,18 @@ def start(cfg: Config, name: str | None = None, lang: str = "zh", timeout: float
     raise RecordError(f"录制守护进程没能启动。日志（{log_path}）：\n{_tail(log_path)}")
 
 
-def status(cfg: Config, limit: int = 5) -> dict:
-    """正在录制的实时状态；没在录制时顺便列出最近的会话。"""
+def status(cfg: Config) -> dict:
     current = active(cfg)
     if current is not None:
         return {**current["stats"], "log": str(cfg.log_dir / f"record-{current['stats'].get('session_id')}.log")}
     return {
         "recording": False,
         "port": cfg.port,
-        "browser_ready": version(cfg.port) is not None,
-        "recent": sessions(cfg, limit=limit),
+        "browser_ready": is_ready(cfg),
     }
 
 
 def checkpoint(cfg: Config, label: str, note: str = "", page: str | None = None) -> dict:
-    """给「用户当前正在操作的标签页」截一张图，记为关键节点。"""
     current = _require_active(cfg)
     try:
         return send_command(
@@ -150,7 +128,6 @@ def checkpoint(cfg: Config, label: str, note: str = "", page: str | None = None)
 
 
 def stop(cfg: Config, timeout: float = 90.0) -> dict:
-    """结束录制：清理网页里的脚本 → 生成证据链 → 返回汇总。"""
     current = _require_active(cfg)
     try:
         return send_command(
@@ -160,51 +137,4 @@ def stop(cfg: Config, timeout: float = 90.0) -> dict:
         raise RecordError(str(e)) from e
 
 
-def sessions(cfg: Config, limit: int = 5) -> list[dict]:
-    """最近的会话列表（按时间倒序）。"""
-    root = cfg.recordings_dir
-    if not root.is_dir():
-        return []
-    found = []
-    for directory in root.iterdir():
-        events = directory / report.EVENTS_FILE
-        if not directory.is_dir() or not events.is_file():
-            continue
-        manifest_path = directory / report.MANIFEST_FILE
-        info: dict = {"session_id": directory.name, "session_dir": str(directory)}
-        if manifest_path.is_file():
-            try:
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                info["events"] = manifest.get("event_count")
-                info["checkpoints"] = len(manifest.get("checkpoints", []))
-                info["started_at"] = manifest.get("started_at")
-                info["duration_ms"] = manifest.get("duration_ms")
-            except (OSError, ValueError):
-                pass
-        if "events" not in info:
-            with open(events, encoding="utf-8") as f:
-                info["events"] = sum(1 for _ in f)
-        info["finished"] = manifest_path.is_file()
-        found.append((events.stat().st_mtime, info))
-    found.sort(reverse=True)
-    return [info for _, info in found[:limit]]
-
-
-def regenerate(session_dir: str | Path, lang: str = "zh") -> dict:
-    """根据 events.jsonl 重新生成清单和时间线（守护进程异常退出后用来补救）。"""
-    directory = Path(session_dir).expanduser()
-    if not (directory / report.EVENTS_FILE).is_file():
-        raise RecordError(f"{directory} 里没有 {report.EVENTS_FILE}，这不是一个录制会话目录")
-    return report.write_reports(directory, lang=lang)
-
-
-__all__ = [
-    "RecordError",
-    "active",
-    "checkpoint",
-    "regenerate",
-    "sessions",
-    "start",
-    "status",
-    "stop",
-]
+__all__ = ["RecordError", "active", "checkpoint", "start", "status", "stop"]

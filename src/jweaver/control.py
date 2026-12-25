@@ -1,9 +1,3 @@
-"""录制守护进程的控制通道：本机 Unix socket，一行一条 JSON。
-
-`jweaver record checkpoint` / `status` / `stop` 都是客户端——把命令送进去，
-等守护进程回一行结果。通道是文件系统里的一个 socket，只有本机、且有权访问
-数据根的用户才能连接。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -17,11 +11,10 @@ MAX_MESSAGE = 1 << 20
 
 
 class ControlError(Exception):
-    """控制通道不可用，或守护进程回了错误。"""
+    pass
 
 
 def send_command(socket_path: str | Path, command: dict, timeout: float = 30.0) -> dict:
-    """发一条命令，返回守护进程的回复。"""
     path = str(socket_path)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.settimeout(timeout)
@@ -59,13 +52,9 @@ async def serve(
     socket_path: str | Path,
     handler: Callable[[dict], Awaitable[dict]],
 ) -> asyncio.AbstractServer:
-    """在事件循环里启动控制通道；每条命令交给 handler 处理并回一行结果。
-
-    handler 运行在事件循环线程上——Playwright 的所有调用都必须留在这个线程。
-    """
     path = Path(socket_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.unlink(missing_ok=True)  # 上次异常退出留下的旧 socket
+    path.unlink(missing_ok=True)
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -74,13 +63,13 @@ async def serve(
             if not isinstance(command, dict):
                 raise ValueError("命令必须是 JSON 对象")
             reply = await handler(command)
-        except Exception as e:  # 任何异常都变成一行错误回复，客户端不会挂住
+        except Exception as e:
             reply = {"ok": False, "error": str(e) or e.__class__.__name__}
         try:
             writer.write(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
             await writer.drain()
         except OSError:
-            pass  # 客户端已经不等了
+            pass
         finally:
             writer.close()
 

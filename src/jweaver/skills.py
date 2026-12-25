@@ -1,8 +1,3 @@
-"""把内置的 AI 技能（SKILL.md）装到各 agent 的技能目录。
-
-技能源码随包一起发布（jweaver/skills/），所以 pip 装好之后 `jweaver skills install`
-在任何目录都能用。安装是幂等的：只新增或更新内容有变化的文件。
-"""
 from __future__ import annotations
 
 import filecmp
@@ -16,7 +11,6 @@ KNOWN_AGENTS = ("claude", "codex", "agents")
 
 
 def agent_target_root(agent: str, home: str | Path | None = None) -> Path:
-    """某个 agent 的 skills 目录。"""
     base = Path(home).expanduser() if home else Path.home()
     if agent == "codex":
         codex_home = os.environ.get("CODEX_HOME")
@@ -54,22 +48,10 @@ def _copy_tree(source: Path, target: Path) -> None:
             shutil.copy2(item, destination)
 
 
-def install_skills(
-    home: str | Path | None = None,
-    agents: str | Sequence[str] = "all",
-    target: str | Path | None = None,
-) -> dict:
-    """把内置技能幂等安装到各 agent 的 skills 目录。
-
-    ``agents`` 可取 all（默认）或 claude / codex / agents 的逗号分隔组合；
-    ``target`` 指定时只装到这个目录，用来适配其他 agent。
-    """
+def install_skills(home: str | Path | None = None, agents: str | Sequence[str] = "all") -> dict:
     if not SKILLS_SOURCE.is_dir():
         raise FileNotFoundError(f"安装包里缺少技能目录：{SKILLS_SOURCE}")
-    if target is not None:
-        targets = {"custom": Path(target).expanduser()}
-    else:
-        targets = {agent: agent_target_root(agent, home) for agent in _resolve_agents(agents)}
+    targets = {agent: agent_target_root(agent, home) for agent in _resolve_agents(agents)}
     skill_dirs = sorted(path for path in SKILLS_SOURCE.iterdir() if path.is_dir())
     installed: dict[str, dict[str, str]] = {}
     for agent, root in targets.items():
