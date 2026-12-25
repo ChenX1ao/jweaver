@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jweaver"
+version = "0.1.0"
+description = "Record what you do in Chrome; let your AI agent replay it and turn it into a stable Playwright RPA script."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "ChenX1ao" }]
+keywords = ["rpa", "playwright", "chrome", "cdp", "ai-agent", "recorder", "automation"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Natural Language :: Chinese (Simplified)",
+    "Natural Language :: English",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Office/Business",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = [
+    "playwright>=1.60",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+]
+
+[project.urls]
+Homepage = "https://github.com/ChenX1ao/jweaver"
+Repository = "https://github.com/ChenX1ao/jweaver"
+Issues = "https://github.com/ChenX1ao/jweaver/issues"
+
+[project.scripts]
+jweaver = "jweaver.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jweaver"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

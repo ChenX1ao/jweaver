@@ -1,0 +1,90 @@
+---
+name: jweaver-record
+description: 录制用户在 Chrome 里的网页操作并生成证据链，再由 AI 逐步复现、自我验证，
+  生成灵活稳定的 Playwright RPA 脚本。触发场景：录制、record、RPA 录制、录制操作、
+  操作序列、关键节点、证据链、时间线、复现、replay、自动复现、验证流程、
+  生成 RPA 脚本、把这个流程自动化、jweaver record。
+---
+
+# jweaver-record — 录制 → 解读 → 复现验证 → 生成 RPA 脚本
+
+一条流水线：**人做一遍（你打关键节点）→ 你读懂证据链 → 你逐步复现并对截图 → 交付稳定的 Playwright 脚本**。
+浏览器准备与接管规则见 `jweaver` 技能，这里只讲录制流水线。
+
+## 阶段 1 · 录制（人在操作，你记关键节点）
+
+1. 前置：`jweaver status`，没运行就 `jweaver launch`。
+2. 用户说开始：`jweaver record start --name <流程名>`
+3. 用户操作过程中，每到关键节点（用户说「记一下」，或你判断到了里程碑）：
+
+   ```bash
+   jweaver record checkpoint "<节点名>" --note "<备注>"
+   ```
+
+   - 默认截「用户最近操作的标签页」；`jweaver record status` 的 `active_page` 可确认，`--page p2` 可指定。
+   - 返回「页面有弹窗在等待回应」→ 请用户先处理浏览器里的弹窗，再重试。
+4. 用户说结束：`jweaver record stop` → 返回 `session_dir`、事件数、关键节点数、时间线路径。
+
+录制跑在独立进程里，**跨回合常驻**：你这一回合退出它也在录。新回合先 `jweaver record status` 确认状态。
+中途浏览器被关掉，录制会自动收尾，已有内容都在。
+
+## 阶段 2 · 解读产出
+
+产物都在 `session_dir` 里：
+
+| 文件 | 用途 |
+|---|---|
+| `timeline.md` / `timeline.html` | 时间线：先读它建立全局（几个标签页、哪些关键节点） |
+| `screenshots/` | 关键节点截图，看清每个节点的页面长相 |
+| `events.jsonl` | 每行一个事件，需要细节时再读（字段说明见仓库 `docs/recording-format.md`） |
+| `manifest.json` | 统计 + 文件指纹；`jweaver report <session_dir> --check` 可验证是否被改动 |
+
+读 `events.jsonl` 的要点：
+
+- `locators`：已按稳定程度排好的 Playwright 定位建议，优先用第 1 条。
+- `value` + `masked: true`：密码已打码。脚本里用环境变量或运行时向用户索取。
+- `trusted: false`：网页脚本自己改的值（如日期控件回填），复现时要靠「选日期」这个动作得到它。
+- `frame`：操作发生在内嵌框架里，复现时先 `page.frame(url=...)` / `page.frame_locator(...)`。
+- `page`：标签页编号；换了编号说明用户切到了另一个标签页。
+
+读完先向用户复述「我理解的步骤清单」，确认后再动手复现。
+
+## 阶段 3 · 逐步复现 + 自我验证
+
+写一个 `replay_<流程名>.py`，用工具箱 `jweaver.replay.Replay`（接管、等待、留证、确认四件套）：
+
+```python
+"""复现：<流程名>。运行：jweaver run replay_<流程名>.py"""
+from jweaver.replay import Replay
+
+USERNAME = "..."   # 账号、日期、文件路径等参数写在最上面
+
+with Replay() as r:                       # 接管 9821 上的 jweaver 浏览器
+    page = r.new_page()
+    page.goto("https://example.com/login")
+    page.get_by_label("用户名").fill(USERNAME)
+    page.get_by_label("密码").fill(input("密码："))
+    r.human_wait(page)                    # 随机等待，给页面喘息时间
+    page.get_by_role("button", name="登录").click()
+    page.get_by_role("heading", name="工作台").wait_for()
+    r.checkpoint(page, "已登录")          # 截图留证，和录制时的关键节点对照
+    ...
+    r.confirm("即将提交订单，继续吗？")    # 确认点：不可逆动作前必须停下来
+    page.get_by_role("button", name="提交").click()
+    r.checkpoint(page, "提交成功")
+```
+
+运行：`jweaver run replay_<流程名>.py`。规则：
+
+1. **一步一步来**：先跑到第一个关键节点，`checkpoint` 截图，和录制时的截图对比（用你的看图能力判断是否一致）。一致才往下写；不一致先修。
+2. **稳定靠 Playwright 的自动等待**：用 `locator.click()` / `fill()` / `wait_for()`，别写死 `sleep`。每个动作之间加 `r.human_wait(page)`。
+3. **定位优先级**：`get_by_label` / `get_by_role` / `get_by_test_id` > 看起来稳定的 id > `get_by_text` > 录制里的 `css=` 兜底。
+4. **确认点是硬闸门**：提交、删除、付款、发送等不可逆动作前必须 `r.confirm("...")`。无人值守时脚本会在这里停下，需要用户显式设置 `JWEAVER_AUTO_CONFIRM=1` 才放行——不要替用户做这个决定。
+5. 失败就读报错、看当前页面截图，修定位或等待，再跑。每次重跑都从流程起点完整走一遍。
+6. 每次运行的截图在 `~/.jweaver/replays/<时间>/`，可作为「自测通过」的证据。
+
+## 阶段 4 · 交付
+
+- 脚本放在用户指定的目录；可变参数（账号、日期、文件路径）提到脚本顶部或命令行参数。
+- 给用户三样东西：脚本路径、一次完整通过的运行截图目录、需要人工确认的确认点清单。
+- 提醒：目标网站改版会让定位失效，重新录制一遍即可；使用自动化请遵守目标网站的使用条款。
