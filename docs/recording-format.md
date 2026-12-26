@@ -27,7 +27,7 @@
 | `page_open` | `url`、`title` | 接管到一个标签页 |
 | `page_enter` | `title`、`referrer`、`top` | 页面进入（`top=false` 表示内嵌框架） |
 | `navigation` | `url` | 主框架跳转 |
-| `click` | `button`、`clicks`、`mods`、`trusted` | 点击 / 双击 / 右键 |
+| `click` | `button`、`clicks`、`mods`、`trusted`、`owner` | 点击 / 双击 / 右键；`owner` 是图标所属的可点击元素（tag、role、ariaLabel、title、text、id、cls、data-*），只在被点元素自己没有可读名称时记录 |
 | `input` | `value`、`masked`、`trusted` | 输入（密码等敏感字段会打码） |
 | `change` | `checked` / `selectedText` / `files` / `value` | 复选框、下拉框、文件选择等变化 |
 | `enter` / `escape` | `value`、`trusted` | 按回车 / Esc |

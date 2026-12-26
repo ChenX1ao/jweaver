@@ -410,3 +410,95 @@ def test_dialog_choices_are_replayed(chrome, tmp_path: Path) -> None:
             os.kill(pid, signal.SIGKILL)
         except OSError:
             pass
+
+
+def test_icon_buttons_and_label_clicks(site_server: str, chrome) -> None:
+    home, port = chrome
+    launched = _cli(home, port, "launch", site_server)
+    assert launched["ready"]
+    pid = launched["pid"]
+    try:
+        started = _cli(home, port, "record", "start", "--name", "icons")
+        assert started["started"] is True
+
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            context = browser.contexts[0]
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(site_server)
+            page.wait_for_selector("#icon-save-btn use")
+            page.locator("#icon-save-btn use").click()
+            page.wait_for_timeout(200)
+            page.locator("[aria-label='删除'] use").click()
+            page.wait_for_timeout(200)
+            page.locator(".css-1q2w3e rect").click()
+            page.wait_for_timeout(200)
+            page.get_by_text("Development Mode", exact=True).click()
+            page.wait_for_timeout(200)
+            assert page.locator("#icon-out").inner_text() == "copied"
+            assert page.locator("input[value=dev]").is_checked()
+
+        time.sleep(1.5)
+        stopped = _cli(home, port, "record", "stop")
+        session_dir = Path(stopped["session_dir"])
+        events = _events(session_dir)
+        clicks = [event for event in events if event["type"] == "click"]
+        assert len(clicks) == 5
+        assert sum(1 for event in clicks if event.get("owner")) == 3
+
+        from jweaver.echoes import find_echoes
+
+        assert sorted(find_echoes(events).values()) == ["同一次点击", "同一次点击"]
+
+        generated = _cli(
+            home,
+            port,
+            "generate",
+            str(session_dir),
+            "--cdp-endpoint",
+            f"http://127.0.0.1:{port}",
+            "--wait-min",
+            "0.05",
+            "--wait-max",
+            "0.15",
+        )
+        assert generated["steps"] == 5
+        assert generated["unstable_steps"] == [4]
+        code = Path(generated["script"]).read_text(encoding="utf-8")
+        assert "# 步骤 2：点击「save」" in code
+        assert "# 步骤 3：点击「trash」" in code
+        assert "# 步骤 4：点击「图标按钮」" in code
+        assert "# 步骤 5：点击「Development Mode」" in code
+        assert code.count("# ⚠ 定位不稳：只能按页面位置查找") == 1
+        assert "定位不稳，按页面位置查找" in (session_dir / "timeline.md").read_text(encoding="utf-8")
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            for page in list(browser.contexts[0].pages):
+                page.close()
+
+        run = subprocess.run(
+            [sys.executable, str(generated["script"])],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            encoding="utf-8",
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            page = next(p for p in browser.contexts[0].pages if p.locator("#icon-out").count())
+            assert page.locator("#icon-out").inner_text() == "copied"
+            assert page.locator("input[value=dev]").is_checked()
+    finally:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        time.sleep(0.8)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass

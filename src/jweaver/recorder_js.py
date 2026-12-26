@@ -9,6 +9,7 @@ RECORDER_JS = r"""
   const UI_ID = '__jweaver_ui';
   const CHECKPOINT_REQUEST = 'checkpoint_request';
   const INPUT_DELAY = 600;
+  const CLICKABLE = 'a[href],button,label,summary,[role="button"],[role="tab"],[role="menuitem"],[role="radio"],[role="checkbox"]';
 
   const J = (window.__jweaver = {
     active: true,
@@ -93,6 +94,37 @@ RECORDER_JS = r"""
       return clip(clone.textContent || '', 60);
     }
     return clip(label.innerText != null ? label.innerText : label.textContent, 60);
+  }
+  function tipOf(el) {
+    if (!el || !el.closest) return '';
+    const svg = el.tagName.toLowerCase() === 'svg' ? el : el.closest('svg');
+    const tip = svg && svg.querySelector ? svg.querySelector('title') : null;
+    return tip ? clip(tip.textContent, 60) : '';
+  }
+  function readable(el) {
+    if (el.getAttribute('aria-label') || el.getAttribute('title') || tipOf(el) || el.getAttribute('alt')) return true;
+    return !!(textOf(el) || labelOf(el));
+  }
+  function ownerOf(el) {
+    if (!el || !el.closest || readable(el)) return null;
+    const owner = el.closest(CLICKABLE);
+    if (!owner || owner === el) return null;
+    const attrs = {};
+    for (const a of owner.attributes) {
+      if (!/^data-/.test(a.name)) continue;
+      attrs[a.name] = a.value.length > 120 ? a.value.slice(0, 120) + '...' : a.value;
+    }
+    const cls = typeof owner.className === 'string' ? owner.className : owner.className && owner.className.baseVal;
+    return compact({
+      tag: owner.tagName.toLowerCase(),
+      id: owner.id || '',
+      role: roleOf(owner),
+      ariaLabel: clip(owner.getAttribute('aria-label'), 60),
+      title: owner.getAttribute('title') || tipOf(owner),
+      text: textOf(owner),
+      cls: clip(cls, 120),
+      attrs,
+    });
   }
   function roleOf(el) {
     const explicit = el.getAttribute('role');
@@ -200,8 +232,8 @@ RECORDER_JS = r"""
       ariaLabel: clip(el.getAttribute('aria-label'), 60),
       label: labelOf(el),
       placeholder: el.getAttribute('placeholder') || '',
-      title: el.getAttribute('title') || '',
-      href: el.href || '',
+      title: el.getAttribute('title') || tipOf(el),
+      href: typeof el.href === 'string' ? el.href : '',
       path: pathOf(el),
       css: cssFor(el),
       rect: {
@@ -268,8 +300,10 @@ RECORDER_JS = r"""
     if (!J.active) return;
     if (isUiEvent(e)) return;
     flushAll();
+    const target = targetOf(e);
     report(type, {
-      el: describe(targetOf(e)),
+      el: describe(target),
+      owner: ownerOf(target),
       button: e.button,
       clicks: e.detail || 1,
       mods: [e.altKey && 'alt', e.ctrlKey && 'ctrl', e.metaKey && 'meta', e.shiftKey && 'shift']

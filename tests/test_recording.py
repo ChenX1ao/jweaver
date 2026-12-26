@@ -42,6 +42,13 @@ def test_locators_skip_auto_generated_ids_and_keep_xpath_fallback() -> None:
     assert locators[-1] == "xpath=//*[@id=\"app\"]/div[2]/button[3]"
 
 
+def test_locators_translate_inline_svg_paths_namespace_aware() -> None:
+    event = _event(tag="rect", text="", path="html > body:nth-of-type(1) > button:nth-of-type(6) > svg:nth-of-type(1) > rect:nth-of-type(1)", attrs={})
+    assert suggest_locators(event)[-1] == 'xpath=//html/body[1]/button[6]/*[name()="svg"][1]/*[name()="rect"][1]'
+    event = _event(tag="use", text="", path="#save > svg:nth-of-type(1) > use:nth-of-type(1)", attrs={})
+    assert suggest_locators(event)[-1] == 'xpath=//*[@id="save"]/*[name()="svg"][1]/*[name()="use"][1]'
+
+
 def test_locators_keep_stable_ids_and_css() -> None:
     assert "#submit-btn" in suggest_locators(_event(id="submit-btn"))
     assert suggest_locators(_event(css="button.primary"))[-1] == "css=button.primary"
@@ -269,3 +276,35 @@ def test_daemon_event_helpers_without_a_browser(tmp_path: Path) -> None:
     daemon.pages.clear()
     assert asyncio.run(daemon._pick_page()) is None
     session.close()
+
+
+def test_timeline_marks_positional_clicks_and_names_icon_buttons(tmp_path: Path) -> None:
+    session = RecordingSession(tmp_path / "s1", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url="https://bi.test/", title="ETL", t=1_100)
+    session.emit(
+        "click",
+        page="p1",
+        url="https://bi.test/",
+        el={"tag": "use", "attrs": {"href": "#icon-save"}, "path": "body > button > svg > use", "rect": {}},
+        owner={"tag": "button", "role": "button", "title": "保存", "attrs": {}},
+        t=1_200,
+    )
+    session.emit(
+        "click",
+        page="p1",
+        url="https://bi.test/",
+        el={"tag": "rect", "attrs": {}, "path": "body > div > svg > rect", "rect": {"x": 1, "y": 2, "width": 3, "height": 4}},
+        owner={"tag": "button", "role": "button", "cls": "css-1q2w3e", "attrs": {}},
+        t=1_300,
+    )
+    session.emit("session_end", t=1_400)
+    session.close()
+
+    report.write_reports(tmp_path / "s1", {"port": 9821})
+    markdown = (tmp_path / "s1" / "timeline.md").read_text(encoding="utf-8")
+    assert "| 点击 | save | - |" in markdown
+    assert f"| 点击 | 图标按钮 | {report.UNSTABLE_NOTE} |" in markdown
+    assert "unstable_steps" in markdown
+    html = (tmp_path / "s1" / "timeline.html").read_text(encoding="utf-8")
+    assert 'class="unstable"' in html and report.UNSTABLE_NOTE in html

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from . import report
 from .echoes import find_echoes
-from .locators import Locator, clean_select_label, locator_candidates
+from .locators import Locator, click_specs, element_name, is_positional
 
 DEFAULT_OUTPUT_NAME = "generated_script.py"
 _SKIPPED_KINDS = {"session_start", "session_end", "page_enter", "page_leave"}
@@ -23,6 +23,7 @@ class Step:
     page: str
     lines: list[str] = field(default_factory=list)
     checkpoint: bool = False
+    unstable: bool = False
     seq: int = 0
     t: int = 0
 
@@ -40,16 +41,12 @@ def _base_url(url: str) -> str:
 
 def _event_name(event: dict) -> str:
     el = event.get("el") if isinstance(event.get("el"), dict) else {}
-    for key in ("label", "ariaLabel"):
-        value = (el.get(key) or "").strip()
-        if value:
-            if el.get("tag") == "select":
-                value = clean_select_label(value, el.get("text"))
-            if value:
-                return value
-    text = (el.get("text") or "").strip()
-    if text:
-        return text
+    owner = event.get("owner") if isinstance(event.get("owner"), dict) else None
+    name = element_name(el, owner)
+    if name:
+        return name
+    if event.get("type") in ("click", "contextmenu") and el.get("role") in (None, "", "img") and el.get("tag") not in ("input", "select", "textarea"):
+        return "图标按钮"
     return (el.get("role") or el.get("tag") or event.get("type", "")).strip()
 
 
@@ -106,7 +103,7 @@ def _title(event: dict) -> str:
 
 
 def _specs(event: dict) -> list[Locator]:
-    return locator_candidates(event)
+    return click_specs(event)
 
 
 def _spec_tuples(event: dict) -> list[tuple]:
@@ -124,6 +121,8 @@ def _page_line(page_id: str, url: str = "") -> str:
 
 def _click_lines(event: dict, page_id: str) -> list[str]:
     lines = [_page_line(page_id)]
+    if is_positional(_specs(event)):
+        lines.append("    # ⚠ 定位不稳：只能按页面位置查找，页面结构一变就失效，建议换成稳定定位")
     specs = _spec_tuples(event)
     if specs:
         lines.append("    target = wait_for_selector(page, [")
@@ -286,12 +285,8 @@ def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str
                 f"    checkpoint(page, {event.get('label', '')!r}, expected_url={url!r}, expected_title={title!r})",
             ], checkpoint=True))
             continue
-        if kind == "click":
-            add(Step("click", _title(event), page_id, _click_lines(event, page_id)))
-            last_action_ms = event.get("t")
-            continue
-        if kind == "contextmenu":
-            add(Step("contextmenu", _title(event), page_id, _click_lines(event, page_id)))
+        if kind in ("click", "contextmenu"):
+            add(Step(kind, _title(event), page_id, _click_lines(event, page_id), unstable=is_positional(_specs(event))))
             last_action_ms = event.get("t")
             continue
         if kind == "input":
@@ -527,6 +522,8 @@ def make_locator(page, spec):
         return page.get_by_label(value, exact=True)
     if kind == "placeholder":
         return page.get_by_placeholder(value, exact=True)
+    if kind == "title":
+        return page.get_by_title(value, exact=True)
     if kind == "testid":
         if name == "data-testid":
             return page.get_by_test_id(value)
@@ -748,6 +745,7 @@ def generate_script(
         "cdp_endpoint": cdp_endpoint or "http://127.0.0.1:9821",
         "steps": len(steps),
         "checkpoints": sum(1 for step in steps if step.checkpoint),
+        "unstable_steps": [index for index, step in enumerate(steps, 1) if step.unstable],
         "skipped": skipped,
     }
 

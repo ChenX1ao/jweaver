@@ -6,12 +6,13 @@ from datetime import datetime
 from pathlib import Path
 
 from .echoes import find_echoes
-from .locators import clean_select_label
+from .locators import element_name, unstable_clicks
 
 EVENTS_FILE = "events.jsonl"
 MANIFEST_FILE = "manifest.json"
 SCHEMA_VERSION = 2
 _ELLIPSIS = "..."
+UNSTABLE_NOTE = "定位不稳，按页面位置查找"
 
 _FORM_ROLES = {"textbox", "searchbox", "combobox", "listbox", "checkbox", "radio", "slider", "spinbutton"}
 _ROLE_NAMES = {
@@ -61,19 +62,15 @@ def read_events(session_dir: str | Path) -> list[dict]:
     return events
 
 
-def _target(el: dict | None) -> str:
+def _target(el: dict | None, owner: dict | None = None, icon_fallback: bool = False) -> str:
     if not isinstance(el, dict):
         return ""
-    role, text = el.get("role") or "", el.get("text") or ""
-    for key in ("label", "ariaLabel"):
-        value = (el.get(key) or "").strip()
-        if value:
-            if el.get("tag") == "select":
-                value = clean_select_label(value, text)
-            if value:
-                return f"{_ROLE_NAMES.get(role, role)}「{value}」" if role in _FORM_ROLES else value
-    if text and not text.endswith(_ELLIPSIS):
-        return f"{role}「{text}」" if role else f"「{text}」"
+    role = el.get("role") or ""
+    name = element_name(el, owner if isinstance(owner, dict) else None)
+    if name:
+        return f"{_ROLE_NAMES.get(role, role)}「{name}」" if role in _FORM_ROLES else name
+    if icon_fallback:
+        return "图标按钮"
     if role:
         return role
     for key in ("placeholder", "css", "path"):
@@ -85,7 +82,7 @@ def _target(el: dict | None) -> str:
 def summarize(event: dict) -> tuple[str, str]:
     kind = event.get("type", "")
     el = event.get("el")
-    name = _target(el)
+    name = _target(el, event.get("owner"), kind in ("click", "contextmenu"))
     url = event.get("url") or event.get("href") or ""
     short = url if len(url) <= 90 else url[:87] + _ELLIPSIS
 
@@ -235,6 +232,7 @@ def _rel(path: str, session_id: str) -> str:
 def _rows(events: list[dict], session_id: str) -> list[tuple]:
     base = _base(events)
     echoes = find_echoes(events)
+    unstable = unstable_clicks(events)
     rows = []
     for event in events:
         kind = event.get("type", "")
@@ -243,6 +241,8 @@ def _rows(events: list[dict], session_id: str) -> list[tuple]:
         action, detail = summarize(event)
         seq = event.get("seq", "")
         note = echoes.get(seq, "") if isinstance(seq, int) else ""
+        if not note and seq in unstable:
+            note = UNSTABLE_NOTE
         rows.append(
             (
                 seq,
@@ -303,7 +303,9 @@ def render_markdown(manifest: dict, events: list[dict]) -> str:
     if has_notes:
         lines += [
             "备注里标了「同一次输入/点击/选择」的事件，是浏览器随同一次用户操作自动触发的；"
-            "原始事件、截图和 DOM 都保留，生成脚本时跳过。",
+            "原始事件、截图和 DOM 都保留，生成脚本时跳过。"
+            f"标了「{UNSTABLE_NOTE}」的点击只能按页面位置查找，页面结构一变就失效，"
+            "`jw generate` 会把它们列在 `unstable_steps` 里。",
             "",
         ]
     if has_notes:
@@ -343,6 +345,7 @@ _CSS = (
     ".shot div{font-size:13px;margin-top:6px;word-break:break-all}code{font-size:12px;"
     "background:#f0f2f5;padding:1px 4px;border-radius:3px}a{color:#1f6feb}"
     ".note{color:#8f959e;margin:0 0 8px}.echo td{color:#8f959e}"
+    ".unstable td:nth-child(6){color:#cf1322;font-weight:600}"
 )
 
 
@@ -377,7 +380,9 @@ def render_html(manifest: dict, events: list[dict]) -> str:
     if has_notes:
         out.append(
             "<p class=\"note\">备注里标了「同一次输入/点击/选择」的事件，是浏览器随同一次用户操作自动触发的；"
-            "原始事件、截图和 DOM 都保留，生成脚本时跳过。</p>"
+            "原始事件、截图和 DOM 都保留，生成脚本时跳过。"
+            f"标了「{UNSTABLE_NOTE}」的点击只能按页面位置查找，页面结构一变就失效，"
+            "<code>jw generate</code> 会把它们列在 <code>unstable_steps</code> 里。</p>"
         )
     header = "<th>#</th><th>时间</th><th>标签页</th><th>操作</th><th>详情</th>"
     if has_notes:
@@ -393,7 +398,11 @@ def render_html(manifest: dict, events: list[dict]) -> str:
         if dom:
             links.append(f"<a href=\"{e(dom)}\">DOM</a>")
         evidence = " ".join(links) or "-"
-        row_class = " class=\"echo\"" if note else ""
+        row_class = ""
+        if note.startswith("同一次"):
+            row_class = ' class="echo"'
+        elif note:
+            row_class = ' class="unstable"'
         note_cell = f"<td>{e(note)}</td>" if has_notes else ""
         out.append(
             f"<tr{row_class}><td class=\"n\">{e(str(seq))}</td><td class=\"n\">{e(elapsed)}</td>"

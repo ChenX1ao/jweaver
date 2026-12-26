@@ -1,11 +1,34 @@
 const fs = require('fs');
 
+function matchPart(el, part) {
+  if (part.startsWith('#')) return el.id === part.slice(1);
+  if (part.startsWith('.')) return (el.className || '').split(/\s+/).includes(part.slice(1));
+  if (part.startsWith('[')) {
+    const m = /^\[\s*([\w:-]+)(?:\s*=\s*"([^"]*)")?\s*\]$/.exec(part);
+    if (!m) return false;
+    const value = el.getAttribute(m[1]);
+    if (value === null) return false;
+    return m[2] === undefined || value === m[2];
+  }
+  return el.tagName.toLowerCase() === part.toLowerCase();
+}
+function matches(el, selector) {
+  const m = /^([a-zA-Z][\w-]*)?((?:[#.][\w-]+|\[[^\]]+\])*)$/.exec(selector.trim());
+  if (!m) return false;
+  const parts = m[1] ? [m[1]] : [];
+  const simple = /[#.][\w-]+|\[[^\]]+\]/g;
+  let found;
+  while ((found = simple.exec(m[2] || ''))) parts.push(found[0]);
+  if ((m[2] || '').replace(simple, '')) return false;
+  return parts.every((part) => matchPart(el, part));
+}
+
 class Element {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
     this.nodeType = 1;
     this.children = [];
-    this.attributes = {};
+    this.attributes = [];
     this.style = {};
     this.listeners = {};
     this.innerText = '';
@@ -15,10 +38,19 @@ class Element {
     this.type = '';
     this.value = '';
   }
-  setAttribute(name, value) { this.attributes[name] = String(value); }
-  getAttribute(name) { return this.attributes[name] ?? null; }
-  hasAttribute(name) { return name in this.attributes; }
-  removeAttribute(name) { delete this.attributes[name]; }
+  getAttribute(name) { const a = this.attributes.find((item) => item.name === name); return a ? a.value : null; }
+  setAttribute(name, value) {
+    const a = this.attributes.find((item) => item.name === name);
+    if (a) a.value = String(value); else this.attributes.push({ name, value: String(value) });
+  }
+  hasAttribute(name) { return this.attributes.some((item) => item.name === name); }
+  removeAttribute(name) { this.attributes = this.attributes.filter((item) => item.name !== name); }
+  get className() { return this.getAttribute('class') || ''; }
+  get previousElementSibling() {
+    if (!this.parentElement) return null;
+    const list = this.parentElement.children;
+    return list[list.indexOf(this) - 1] || null;
+  }
   append(...nodes) { for (const node of nodes) this.appendChild(node); }
   appendChild(node) { this.children.push(node); node.parentElement = this; return node; }
   remove() {
@@ -33,17 +65,25 @@ class Element {
   dispatch(type, event = {}) {
     for (const handler of this.listeners[type] || []) handler(event);
   }
+  matches(selector) { return selector.split(',').some((part) => matches(this, part)); }
   closest(selector) {
     let current = this;
     while (current) {
-      if (selector === '#' + current.id) return current;
+      if (current.matches(selector)) return current;
       current = current.parentElement;
+    }
+    return null;
+  }
+  querySelector(selector) {
+    for (const child of this.children) {
+      if (child.matches(selector)) return child;
+      const found = child.querySelector(selector);
+      if (found) return found;
     }
     return null;
   }
   getRootNode() { return document; }
   getBoundingClientRect() { return { x: 0, y: 0, width: 0, height: 0 }; }
-  get className() { return this.attributes.class || ''; }
 }
 
 const documentBody = new Element('body');
@@ -114,4 +154,55 @@ window.__jweaver.setUiVisible(false);
 if (box.style.display !== 'none') throw new Error('UI was not hidden');
 console.log('UI_HIDDEN');
 
+function element(tag, attrs = {}, text = '') {
+  const node = new Element(tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  node.innerText = text;
+  node.textContent = text;
+  return node;
+}
+function click(target, detail = 1) {
+  document.dispatch('click', {
+    target, composedPath: () => [target], button: 0, detail, isTrusted: true,
+    preventDefault() {}, stopPropagation() {},
+  });
+}
+
+const titled = element('button', { title: '保存', 'data-testid': 'save-btn' });
+const saveIcon = element('svg');
+const saveUse = element('use', { href: '#icon-save' });
+saveIcon.appendChild(saveUse);
+titled.appendChild(saveIcon);
+documentBody.appendChild(titled);
+click(saveUse);
+
+const labelled = element('button', { 'aria-label': '删除', 'data-action': 'delete-row' });
+const deleteIcon = element('svg');
+const deleteRect = element('rect');
+deleteIcon.appendChild(deleteRect);
+labelled.appendChild(deleteIcon);
+documentBody.appendChild(labelled);
+click(deleteRect);
+
+const tab = element('div', { role: 'tab', id: 'tab-sql' }, 'SQL 节点');
+const tabIcon = element('i', { class: 'icon-sql css-1q2w3e' });
+tab.appendChild(tabIcon);
+documentBody.appendChild(tab);
+click(tabIcon);
+
+const group = element('label', {}, 'Development Mode');
+const groupText = element('span', {}, 'Development Mode');
+const radio = element('input', { type: 'radio', name: 'mode', role: 'radio' });
+group.append(groupText, radio);
+documentBody.appendChild(group);
+click(groupText);
+click(radio);
+
+const bare = element('div');
+documentBody.appendChild(bare);
+click(bare, 2);
+
+console.log('EVENTS ' + JSON.stringify(captured.filter((event) => event.type === 'click').map((event) => ({
+  seq: event.n, t: event.t, type: event.type, el: event.el, owner: event.owner, clicks: event.clicks,
+}))));
 process.exit(0);

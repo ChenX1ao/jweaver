@@ -12,6 +12,124 @@ _MAX_TEXT = 60
 _NAMED_ROLES = {"button", "link", "heading", "option", "menuitem", "tab", "checkbox", "radio"}
 _TEST_ID_ATTRS = ("data-testid", "data-test-id", "data-test")
 _SKIP_DATA_ATTRS = set(_TEST_ID_ATTRS) | {"data-reactid", "data-reactroot"}
+_STABLE_KINDS = {"role", "label", "placeholder", "title", "testid", "data"}
+_ICON_PREFIX = re.compile(r"^(?:icon|ic|i|sprite)[-_]", re.IGNORECASE)
+_SVG_TAGS = {
+    "svg", "g", "use", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "tspan",
+    "title", "symbol", "defs", "clippath", "mask", "pattern", "marker", "lineargradient", "radialgradient",
+    "stop", "filter", "image", "foreignobject",
+}
+
+
+def is_stable_class(name: str) -> bool:
+    for segment in re.split(r"[-_]", name):
+        if re.match(r"^(?:css|jsx|emotion|sc|jss)(?:$|[-_])", segment):
+            return False
+        if re.search(r"(?=.*\d)[0-9a-f]{6,}$", segment) or re.search(r"(?=.*[a-z])(?=.*[A-Z])(?=.*\d)", segment):
+            return False
+        if re.match(r"^\d[a-z0-9]{4,}$", segment):
+            return False
+        if re.search(r"\d{4,}", segment):
+            return False
+    return bool(name)
+
+
+def stable_css(selector: str) -> bool:
+    if selector.startswith("#"):
+        return not _UNSTABLE_ID.search(selector[1:])
+    if "[" in selector:
+        return True
+    classes = re.findall(r"\.([\w-]+)", selector)
+    return bool(classes) and all(is_stable_class(name) for name in classes)
+
+
+def is_stable(candidate: Locator) -> bool:
+    if candidate.kind in _STABLE_KINDS:
+        return True
+    return candidate.kind == "css" and stable_css(candidate.value)
+
+
+def is_positional(candidates: list[Locator]) -> bool:
+    return all(not is_stable(candidate) for candidate in candidates)
+
+
+def icon_name(el: dict) -> str:
+    href = el.get("href")
+    if not isinstance(href, str):
+        attrs = el.get("attrs") if isinstance(el.get("attrs"), dict) else {}
+        href = (attrs.get("href") or attrs.get("xlink:href") or "") if isinstance(attrs, dict) else ""
+    name = str(href or "").split("#", 1)[-1].split("/")[-1]
+    name = _ICON_PREFIX.sub("", name)
+    return re.sub(r"[-_]+", " ", name).strip()
+
+
+def owner_name(owner: dict) -> str:
+    for key in ("ariaLabel", "text", "title"):
+        value = str(owner.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def element_name(el: dict, owner: dict | None = None) -> str:
+    for key in ("label", "ariaLabel", "text", "title"):
+        value = (el.get(key) or "").strip()
+        if value:
+            if key == "label" and el.get("tag") == "select":
+                value = clean_select_label(value, el.get("text"))
+            if value:
+                return value
+    name = icon_name(el)
+    if name:
+        return name
+    if isinstance(owner, dict):
+        return owner_name(owner)
+    return ""
+
+
+def owner_candidates(owner: dict) -> list[Locator]:
+    out: list[Locator] = []
+    role = owner.get("role") or ""
+    name = owner_name(owner)
+    if role and name:
+        out.append(Locator("role", role, name))
+    for key in ("ariaLabel", "title"):
+        value = str(owner.get(key) or "").strip()
+        if value:
+            out.append(Locator("label" if key == "ariaLabel" else "title", value))
+    attrs = owner.get("attrs") if isinstance(owner.get("attrs"), dict) else {}
+    for attr in _TEST_ID_ATTRS:
+        if attrs.get(attr):
+            out.append(Locator("testid", str(attrs[attr]), attr))
+    for attr, value in sorted(attrs.items()):
+        if attr.startswith("data-") and attr not in _SKIP_DATA_ATTRS and value:
+            out.append(Locator("data", str(value), attr))
+    element_id = owner.get("id") or ""
+    if element_id and not _UNSTABLE_ID.search(element_id) and not re.search(r"\s", element_id):
+        out.append(Locator("css", f"#{element_id}"))
+    classes = [name for name in str(owner.get("cls") or "").split() if is_stable_class(name)]
+    if classes:
+        out.append(Locator("css", "." + ".".join(classes)))
+    return list(dict.fromkeys(out))
+
+
+def click_specs(event: dict) -> list[Locator]:
+    own = locator_candidates(event)
+    owner = event.get("owner")
+    if not isinstance(owner, dict):
+        return own
+    merged = list(dict.fromkeys(owner_candidates(owner) + own))
+    return sorted(merged, key=lambda candidate: candidate.kind == "xpath")
+
+
+def unstable_clicks(events: list[dict]) -> set[int]:
+    return {
+        event["seq"]
+        for event in events
+        if event.get("type") in ("click", "contextmenu")
+        and isinstance(event.get("seq"), int)
+        and is_positional(click_specs(event))
+    }
 
 
 @dataclass(frozen=True)
@@ -71,6 +189,8 @@ def _xpath_from_path(path: str) -> str:
         if not match:
             return ""
         tag, index = match.group(1), match.group(2)
+        if tag.lower() in _SVG_TAGS:
+            tag = f'*[name()="{tag}"]'
         translated.append(f"{tag}[{index}]" if index else tag)
     return "//" + "/".join(translated)
 
@@ -95,7 +215,7 @@ def locator_candidates(event: dict) -> list[Locator]:
     named = _accessible_name(el)
     if role and named:
         add("role", role, named)
-    for key, kind in (("label", "label"), ("ariaLabel", "label"), ("placeholder", "placeholder")):
+    for key, kind in (("label", "label"), ("ariaLabel", "label"), ("placeholder", "placeholder"), ("title", "title")):
         value = (el.get(key) or "").strip()
         if value:
             add(kind, value)
@@ -153,4 +273,16 @@ def suggest_locators(event: dict) -> list[str]:
     return out[:5]
 
 
-__all__ = ["Locator", "clean_select_label", "locator_candidates", "suggest_locators"]
+__all__ = [
+    "Locator",
+    "clean_select_label",
+    "click_specs",
+    "element_name",
+    "is_positional",
+    "is_stable",
+    "is_stable_class",
+    "locator_candidates",
+    "stable_css",
+    "suggest_locators",
+    "unstable_clicks",
+]

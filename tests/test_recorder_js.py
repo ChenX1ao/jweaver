@@ -44,3 +44,34 @@ def test_checkpoint_button_click_sends_checkpoint_and_hides_ui(tmp_path: Path) -
     assert "CHECKPOINT_OK" in result.stdout
     assert "NO_CLICK_EVENT" in result.stdout
     assert "UI_HIDDEN" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 跑界面测试")
+def test_recorder_records_clickable_owner_for_icon_clicks(tmp_path: Path) -> None:
+    import json
+
+    from jweaver.echoes import find_echoes
+
+    script = tmp_path / "recorder.js"
+    script.write_text(RECORDER_JS, encoding="utf-8")
+    harness = Path(__file__).with_name("recorder_ui_test.js")
+    result = subprocess.run(["node", str(harness), str(script)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    line = next(item for item in result.stdout.splitlines() if item.startswith("EVENTS "))
+    events = json.loads(line[len("EVENTS "):])
+    clicks = {event["seq"]: event for event in events}
+
+    assert clicks[3]["el"]["tag"] == "use"
+    assert clicks[3]["owner"] == {"tag": "button", "role": "button", "title": "保存", "attrs": {"data-testid": "save-btn"}}
+    assert clicks[4]["owner"] == {"tag": "button", "role": "button", "ariaLabel": "删除", "attrs": {"data-action": "delete-row"}}
+    assert clicks[5]["owner"] == {"tag": "div", "role": "tab", "text": "SQL 节点", "attrs": {}}
+    assert "owner" not in clicks[6] and clicks[6]["el"]["label"] == "Development Mode"
+    assert "owner" not in clicks[7] and clicks[7]["el"]["label"] == "Development Mode"
+    assert "owner" not in clicks[8] and clicks[8]["clicks"] == 2
+
+    for seq in clicks:
+        clicks[seq]["page"] = "p1"
+    clicks[6]["t"], clicks[7]["t"] = 1_000, 1_004
+    assert find_echoes([clicks[6], clicks[7]]) == {6: "同一次点击"}
+    clicks[8]["t"] = 1_008
+    assert find_echoes([clicks[7], clicks[8]]) == {}

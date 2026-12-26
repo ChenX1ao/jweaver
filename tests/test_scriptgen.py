@@ -480,3 +480,101 @@ def test_generated_script_reads_masked_prompt_from_env(headless_chrome, tmp_path
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _icon_session(directory: Path) -> RecordingSession:
+    url = "http://127.0.0.1:8000/"
+    session = RecordingSession(directory, port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=url, title="实验页", t=1_100)
+    session.emit(
+        "click",
+        page="p1",
+        url=url,
+        el={"tag": "use", "attrs": {"href": "#icon-save"}, "path": "body > button > svg > use", "rect": {}, "attrs": {"href": "#icon-save"}},
+        owner={"tag": "button", "role": "button", "title": "保存", "id": "icon-save-btn", "attrs": {}},
+        t=1_200,
+    )
+    session.emit(
+        "click",
+        page="p1",
+        url=url,
+        el={"tag": "use", "attrs": {"href": "#icon-trash"}, "path": "body > button:nth-of-type(2) > svg > use", "rect": {}},
+        owner={"tag": "button", "role": "button", "ariaLabel": "删除", "attrs": {"data-action": "delete-row"}},
+        t=1_400,
+    )
+    session.emit(
+        "click",
+        page="p1",
+        url=url,
+        el={"tag": "rect", "attrs": {}, "path": "body > button:nth-of-type(3) > svg > rect", "rect": {"x": 1, "y": 2, "width": 3, "height": 4}},
+        owner={"tag": "button", "role": "button", "cls": "css-1q2w3e", "attrs": {}},
+        t=1_600,
+    )
+    session.emit("click", page="p1", url=url, el={"tag": "div", "attrs": {}, "path": "body > div", "rect": {"x": 1, "y": 2, "width": 3, "height": 4}}, t=1_800)
+    session.close()
+    return session
+
+
+def test_generate_script_names_icon_buttons_and_marks_positional_steps(tmp_path: Path) -> None:
+    session = _icon_session(tmp_path / "s")
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert "# 步骤 2：点击「save」" in code
+    assert "# 步骤 3：点击「trash」" in code
+    assert "# 步骤 4：点击「图标按钮」" in code
+    assert "# 步骤 5：点击「图标按钮」" in code
+    assert "「div」" not in code and "「rect」" not in code and "「use」" not in code
+    assert "('role', 'button', '保存')" in code
+    assert "('title', '保存', '')" in code
+    assert "('css', '#icon-save-btn', '')" in code
+    assert "('data', 'delete-row', 'data-action')" in code
+    assert code.count("# ⚠ 定位不稳：只能按页面位置查找") == 2
+    assert result["unstable_steps"] == [4, 5]
+    compile(code, "generated", "exec")
+
+
+def test_step_name_priority_text_title_icon_then_owner() -> None:
+    from jweaver.locators import element_name
+
+    owner = {"tag": "button", "role": "button", "text": "所属按钮", "title": "提示"}
+    assert element_name({"tag": "span", "text": "可见文字"}, owner) == "可见文字"
+    assert element_name({"tag": "span", "title": "提示文字"}, owner) == "提示文字"
+    assert element_name({"tag": "use", "attrs": {"href": "#icon-save"}}, owner) == "save"
+    assert element_name({"tag": "use", "attrs": {"xlink:href": "#icon_trash"}}, owner) == "trash"
+    assert element_name({"tag": "rect", "attrs": {}}, owner) == "所属按钮"
+    assert element_name({"tag": "rect", "attrs": {}}, {"tag": "div", "role": "tab", "title": "SQL"}) == "SQL"
+    assert element_name({"tag": "rect", "attrs": {}}) == ""
+
+
+def test_owner_locators_prefer_role_name_and_skip_unstable_classes() -> None:
+    from jweaver.locators import click_specs, is_positional
+
+    event = {
+        "el": {"tag": "i", "attrs": {}, "path": "body > div > i"},
+        "owner": {"tag": "div", "role": "tab", "text": "SQL 节点", "id": "tab-sql", "cls": "tab css-1q2w3e active", "attrs": {"data-testid": "tab-sql"}},
+    }
+    specs = [(candidate.kind, candidate.value, candidate.name) for candidate in click_specs(event)]
+    assert specs[0] == ("role", "tab", "SQL 节点")
+    assert ("testid", "tab-sql", "data-testid") in specs
+    assert ("css", "#tab-sql", "") in specs
+    assert ("css", ".tab.active", "") in specs
+    assert ".css-1q2w3e" not in str(specs)
+    assert specs[-1][0] == "xpath"
+    assert not is_positional(click_specs(event))
+    assert is_positional(click_specs({"el": {"tag": "rect", "attrs": {}, "path": "body > svg > rect"}, "owner": {"tag": "button", "cls": "css-1q2w3e"}}))
+
+
+def test_generate_script_without_owner_field_keeps_old_names(tmp_path: Path) -> None:
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url="http://127.0.0.1:8000/", title="实验页", t=1_100)
+    session.emit("click", page="p1", url="http://127.0.0.1:8000/", el={"tag": "button", "id": "btn", "role": "button", "text": "点我", "attrs": {}}, t=1_200)
+    session.emit("click", page="p1", url="http://127.0.0.1:8000/", el={"tag": "a", "role": "link", "text": "去第二页", "href": "next.html", "attrs": {}}, t=1_300)
+    session.close()
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert "# 步骤 2：点击「点我」" in code
+    assert "# 步骤 3：点击「去第二页」" in code
+    assert "unstable_steps" in result and result["unstable_steps"] == []
+    assert "# ⚠ 定位不稳" not in code

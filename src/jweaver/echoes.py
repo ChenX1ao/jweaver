@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from .locators import click_specs, element_name, is_stable
+
 _CLICK_WINDOW_MS = 2_000
+_DOUBLE_CLICK_MS = 50
 _CHECKED = "checked"
 _SELECTED = "selectedText"
 _FILES = "files"
@@ -71,11 +74,38 @@ def _click_keys(event: dict) -> set[tuple]:
         return keys
     if tag in ("input", "select", "textarea"):
         return _control_keys(event)
+    label = _text(el.get("label"))
+    if label:
+        return {(scope, "label", label)}
     return set()
 
 
 def _click_kind(event: dict) -> str:
-    return "label" if _element(event).get("tag") == "label" else "control"
+    el = _element(event)
+    inside_label = el.get("label") and el.get("tag") not in ("input", "select", "textarea")
+    return "label" if el.get("tag") == "label" or inside_label else "control"
+
+
+def _quality(event: dict) -> tuple[int, int]:
+    specs = click_specs(event)
+    if any(candidate.kind == "role" for candidate in specs):
+        rank = 3
+    elif any(is_stable(candidate) for candidate in specs):
+        rank = 2
+    elif any(candidate.kind == "text" for candidate in specs):
+        rank = 1
+    else:
+        rank = 0
+    name = element_name(_element(event), event.get("owner") if isinstance(event.get("owner"), dict) else None)
+    return rank, 1 if name else 0
+
+
+def _better(first: dict, second: dict) -> tuple[dict, dict]:
+    return (first, second) if _quality(first) >= _quality(second) else (second, first)
+
+
+def _single_click(event: dict) -> bool:
+    return int(event.get("clicks", 1) or 1) == 1
 
 
 def _is_duplicate_click(previous: dict, event: dict) -> bool:
@@ -127,6 +157,7 @@ def find_echoes(events: list[dict]) -> dict[int, str]:
     echoes: dict[int, str] = {}
     last_values: dict[tuple, tuple[str, bool]] = {}
     pending: dict[tuple, dict] = {}
+    last_click: dict | None = None
 
     def remember(event: dict) -> None:
         entry = {"event": event}
@@ -134,7 +165,9 @@ def find_echoes(events: list[dict]) -> dict[int, str]:
             pending[key] = entry
 
     def forget() -> None:
+        nonlocal last_click
         pending.clear()
+        last_click = None
 
     def mark(event: dict, reason: str) -> None:
         seq = event.get("seq")
@@ -145,19 +178,35 @@ def find_echoes(events: list[dict]) -> dict[int, str]:
         kind = str(event.get("type") or "")
         if kind == "click":
             keys = _click_keys(event)
-            if not keys:
-                forget()
+            previous = _match(pending, keys, True) if keys else None
+            echoed = previous is not None and _is_duplicate_click(previous, event)
+            if echoed and _within(previous, event, _CLICK_WINDOW_MS):
+                kept, dropped = _better(previous["event"], event)
+                mark(dropped, "同一次点击")
+                entry = {"event": kept}
+                for key in keys | _click_keys(kept):
+                    pending[key] = entry
+                last_click = kept
                 continue
-            previous = _match(pending, keys, True)
-            if previous is not None:
-                if _is_duplicate_click(previous, event) and _within(previous, event, _CLICK_WINDOW_MS):
-                    mark(event, "同一次点击")
-                    for key in keys:
-                        if key[1] in ("id", "element"):
-                            pending[key] = previous
-                    continue
+            if (
+                last_click is not None
+                and _scope(last_click) == _scope(event)
+                and _single_click(last_click)
+                and _single_click(event)
+                and _within({"event": last_click}, event, _DOUBLE_CLICK_MS)
+            ):
+                kept, dropped = _better(last_click, event)
+                mark(dropped, "同一次点击")
+                forget()
+                entry = {"event": kept}
+                for key in keys | _click_keys(kept):
+                    pending[key] = entry
+                last_click = kept
+                continue
             forget()
-            remember(event)
+            if keys:
+                remember(event)
+            last_click = event
             continue
         if kind == "input":
             forget()

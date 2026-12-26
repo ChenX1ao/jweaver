@@ -84,7 +84,55 @@ def test_label_click_and_synthesized_input_click_are_one_action() -> None:
         _event(2, "click", control),
         _event(3, "change", control, checked=True, value="on"),
     ]
-    assert find_echoes(events) == {2: "同一次点击", 3: "同一次点击"}
+    assert find_echoes(events) == {1: "同一次点击", 3: "同一次点击"}
+
+
+def test_text_inside_label_and_synthesized_radio_click_are_one_action() -> None:
+    text = {"tag": "span", "text": "Development Mode", "label": "Development Mode", "attrs": {}}
+    radio = _el(id="mode", type="radio", role="radio", label="Development Mode")
+    events = [
+        _event(1, "click", text, t=1_000),
+        _event(2, "click", radio, t=1_004),
+        _event(3, "change", radio, t=1_010, checked=True, value="on"),
+    ]
+    assert find_echoes(events) == {1: "同一次点击", 3: "同一次点击"}
+
+
+def test_single_clicks_within_50ms_are_one_action_keeping_the_better_locator() -> None:
+    icon = {"tag": "div", "attrs": {}, "path": "body > div > div", "rect": {"x": 1, "y": 2, "width": 3, "height": 4}}
+    titled = {"tag": "button", "role": "button", "title": "保存", "attrs": {}, "path": "body > button"}
+    events = [
+        _event(1, "click", icon, t=1_000, clicks=1),
+        _event(2, "click", titled, t=1_045, clicks=1),
+    ]
+    assert find_echoes(events) == {1: "同一次点击"}
+
+
+def test_clicks_60ms_apart_are_kept() -> None:
+    icon = {"tag": "div", "attrs": {}, "path": "body > div"}
+    events = [
+        _event(1, "click", icon, t=1_000, clicks=1),
+        _event(2, "click", icon, t=1_060, clicks=1),
+    ]
+    assert find_echoes(events) == {}
+
+
+def test_double_click_second_click_is_kept() -> None:
+    icon = {"tag": "div", "attrs": {}, "path": "body > div"}
+    events = [
+        _event(1, "click", icon, t=1_000, clicks=1),
+        _event(2, "click", icon, t=1_004, clicks=2),
+    ]
+    assert find_echoes(events) == {}
+
+
+def test_clicks_within_50ms_on_different_pages_are_kept() -> None:
+    icon = {"tag": "div", "attrs": {}, "path": "body > div"}
+    events = [
+        _event(1, "click", icon, t=1_000, clicks=1),
+        _event(2, "click", icon, t=1_004, clicks=1, page="p2"),
+    ]
+    assert find_echoes(events) == {}
 
 
 def test_checkbox_keyboard_change_is_kept() -> None:

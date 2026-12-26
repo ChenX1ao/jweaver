@@ -218,6 +218,7 @@ def step_03(pages, context):
 
 - 顶部配置块：`CDP_ENDPOINT`、`BASE_URL`、`TIMEOUT_MS`、`HEADLESS`、随机等待上下限、产物目录、弹窗清单 `DIALOGS`、需要从环境变量读取的脱敏输入。
 - 每一步先 `wait_for_selector`，按优先级尝试定位符：role+name / label / placeholder / test-id / `data-*` / 可见文本 / 稳定 id / CSS / XPath。
+- 图标按钮会记下它所属的可点击元素，优先用 role+名称、aria-label、title、`data-testid`、稳定 id 定位；只能按页面位置找的步骤在脚本里标「⚠ 定位不稳」，并列在 `jw generate` 输出的 `unstable_steps` 里。
 - 每步之间有可配置的随机等待，降低被前端动画或限流影响的概率。
 - 关键节点会断言 URL 和标题并截图；任何一步失败都会截图、打印清晰报错并以非零退出。
 - 原生弹窗照录制时的选择回放：`DIALOGS` 按顺序记录每个弹窗的类型、内容、确定/取消和 prompt 输入；遇到录制里没有的弹窗会打印类型和内容、截图、取消该弹窗并以非零退出。要改选择就直接改清单。

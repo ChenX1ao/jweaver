@@ -64,6 +64,7 @@ jw generate <session_dir>
 - 默认输出 `<session_dir>/generated_script.py`，默认连接 `http://127.0.0.1:9821` 上正在运行的 jweaver 浏览器。
 - 可覆盖：`--base-url`、`--cdp-endpoint`、`--wait-min`、`--wait-max`、`--headless`、`-o`。
 - 先打开脚本看顶部配置块：`BASE_URL` 是否正确、`TIMEOUT_MS` 是否够、随机等待范围、`DIALOGS` 弹窗清单、`SECRET_ENV` 需要哪些环境变量。
+- `jw generate` 输出里的 `unstable_steps` 列出了只能按页面位置（XPath）查找的步骤编号，脚本里这些步骤上方有一行「⚠ 定位不稳」；回放前优先把它们换成稳定定位（role+名称、aria-label、title、`data-testid`、稳定的 id），再跑。
 - 运行：`python <session_dir>/generated_script.py`。每一步会打印「步骤 N」，关键节点会断言 URL/标题并截图；失败会截图并以非零退出。
 - 弹窗照录制时的选择回放：`DIALOGS` 按顺序记录每个弹窗的类型、内容、确定/取消和 prompt 输入；遇到录制里没有的弹窗会打印类型和内容、截图、取消该弹窗并以非零退出。要改选择就直接改 `DIALOGS`。
 - 把 `CDP_ENDPOINT` 改成空字符串，脚本会自己启动浏览器（此时 `HEADLESS` 才生效）。

@@ -23,11 +23,30 @@
     <button type="button" id="btn">点我</button>
     <button type="button" id="confirm-btn">确认操作</button>
     <button type="button" id="prompt-btn">输入姓名</button>
+    <svg style="display:none" aria-hidden="true">
+      <symbol id="icon-save" viewBox="0 0 16 16"><path d="M2 2h12v12H2z"></path></symbol>
+      <symbol id="icon-trash" viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="2"></path></symbol>
+    </svg>
+    <button type="button" id="icon-save-btn" title="保存" onclick="iconOut('saved')">
+      <svg width="16" height="16" aria-hidden="true"><use href="#icon-save"></use></svg>
+    </button>
+    <button type="button" aria-label="删除" data-action="delete-row" onclick="iconOut('deleted')">
+      <svg width="16" height="16" aria-hidden="true"><use href="#icon-trash"></use></svg>
+    </button>
+    <button type="button" class="css-1q2w3e" onclick="iconOut('copied')">
+      <svg width="16" height="16" aria-hidden="true"><rect x="2" y="2" width="12" height="12"></rect></svg>
+    </button>
+    <p id="icon-out"></p>
+    <div id="modes">
+      <label><span>Development Mode</span> <input type="radio" name="mode" value="dev"></label>
+      <label><span>Production Mode</span> <input type="radio" name="mode" value="prod"></label>
+    </div>
   </form>
   <p id="out"></p>
   <p id="dialog-out"></p>
   <a id="lnk" href="next.html">去第二页</a>
   <script>
+    function iconOut(text) { document.getElementById('icon-out').textContent = text; }
     document.getElementById('btn').addEventListener('click', () => {
       document.getElementById('out').textContent = '已点击';
     });
