@@ -14,10 +14,10 @@ from .skills import install_skills
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="jweaver",
+        prog="jw",
         description="录下你在 Chrome 里的操作，让 AI 复现并生成稳定的 Playwright RPA 脚本",
     )
-    parser.add_argument("--version", action="version", version=f"jweaver {__version__}")
+    parser.add_argument("--version", action="version", version=f"jw {__version__}")
     parser.add_argument("--home", help="数据根（默认 ~/.jweaver，可用环境变量 JWEAVER_HOME 覆盖）")
     parser.add_argument("--port", type=int, help="Chrome 调试端口（默认 9821）")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -39,7 +39,7 @@ def _parser() -> argparse.ArgumentParser:
     record_sub.add_parser("stop", help="结束录制并生成证据链")
 
     generate = sub.add_parser("generate", help="把录制会话生成可独立运行的 Playwright 脚本")
-    generate.add_argument("session_dir", help="`jweaver record stop` 返回的 session_dir")
+    generate.add_argument("session_dir", help="`jw record stop` 返回的 session_dir")
     generate.add_argument("-o", "--output", help="脚本输出路径（默认 <session_dir>/generated_script.py）")
     generate.add_argument("--base-url", help="覆盖起始页；默认取录制时的第一个页面")
     generate.add_argument("--cdp-endpoint", help="覆盖 CDP 地址；默认 http://127.0.0.1:<port>")

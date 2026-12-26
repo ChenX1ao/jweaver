@@ -3,7 +3,7 @@ name: jweaver-record
 description: 录制用户在 Chrome 里的网页操作并生成证据链，再由 AI 逐步复现、自我验证，
   生成灵活稳定的 Playwright RPA 脚本。触发场景：录制、record、RPA 录制、录制操作、
   操作序列、关键节点、证据链、时间线、复现、replay、自动复现、验证流程、
-  生成 RPA 脚本、把这个流程自动化、jweaver record、jweaver generate。
+  生成 RPA 脚本、把这个流程自动化、jw record、jw generate。
 ---
 
 # jweaver-record — 录制 → 解读 → 复现验证 → 生成 RPA 脚本
@@ -13,22 +13,22 @@ description: 录制用户在 Chrome 里的网页操作并生成证据链，再�
 
 ## 阶段 1 · 录制（人在操作，你记关键节点）
 
-1. 前置：`jweaver status`，没运行就 `jweaver launch`。
-2. 用户说开始：`jweaver record start --name <流程名>`。
+1. 前置：`jw status`，没运行就 `jw launch`。
+2. 用户说开始：`jw record start --name <流程名>`。
 3. 用户操作过程中，每到关键节点（用户说「记一下」，或你判断到了里程碑），有两种方式：
 
    - 直接点网页右上角「关键节点」按钮。它会隐藏角标、截图，并记一个自动编号的节点（「关键节点 1」「关键节点 2」…）。
    - 需要有名字的节点时，用命令行：
 
      ```bash
-     jweaver record checkpoint "<节点名>" --note "<备注>"
+     jw record checkpoint "<节点名>" --note "<备注>"
      ```
 
-     默认截「用户最近操作的标签页」；`jweaver record status` 的 `active_page` 可确认，`--page p2` 可指定。
+     默认截「用户最近操作的标签页」；`jw record status` 的 `active_page` 可确认，`--page p2` 可指定。
      返回「页面有弹窗在等待回应」→ 请用户先处理浏览器里的弹窗，再重试。
-4. 用户说结束：`jweaver record stop` → 返回 `session_dir`、事件数、关键节点数、时间线路径。
+4. 用户说结束：`jw record stop` → 返回 `session_dir`、事件数、关键节点数、时间线路径。
 
-录制跑在独立进程里，**跨回合常驻**：你这一回合退出它也在录。新回合先 `jweaver record status` 确认状态。
+录制跑在独立进程里，**跨回合常驻**：你这一回合退出它也在录。新回合先 `jw record status` 确认状态。
 中途浏览器被关掉，录制会自动收尾，已有内容都在。
 
 ## 阶段 2 · 解读产出
@@ -43,7 +43,7 @@ description: 录制用户在 Chrome 里的网页操作并生成证据链，再�
 | `screenshots/` | 每步截图 + 关键节点截图 |
 | `dom/` | 每步脱敏 DOM 快照 |
 | `manifest.json` | 统计信息（schema v2，不含文件指纹） |
-| `generated_script.py` | `jweaver generate` 生成的独立脚本（生成后才有） |
+| `generated_script.py` | `jw generate` 生成的独立脚本（生成后才有） |
 
 读 `events.jsonl` 的要点：
 
@@ -58,7 +58,7 @@ description: 录制用户在 Chrome 里的网页操作并生成证据链，再�
 ## 阶段 3 · 生成脚本并验证
 
 ```bash
-jweaver generate <session_dir>
+jw generate <session_dir>
 ```
 
 - 默认输出 `<session_dir>/generated_script.py`，默认连接 `http://127.0.0.1:9821` 上正在运行的 jweaver 浏览器。

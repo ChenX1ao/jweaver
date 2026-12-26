@@ -4,6 +4,7 @@ import shutil
 import socket
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -136,7 +137,7 @@ def test_stale_state_is_cleaned_up_when_daemon_is_gone(tmp_path: Path) -> None:
 
 def test_start_requires_a_running_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(recorder, "is_ready", lambda cfg: False)
-    with pytest.raises(recorder.RecordError, match="jweaver launch"):
+    with pytest.raises(recorder.RecordError, match="jw launch"):
         recorder.start(Config(home=tmp_path, port=9899), name="x")
 
 
@@ -160,3 +161,14 @@ def test_cli_config_and_errors(tmp_path: Path, capsys: pytest.CaptureFixture) ->
     with pytest.raises(SystemExit) as info:
         cli.main(["--version"])
     assert info.value.code == 0
+    assert capsys.readouterr().out.startswith("jw ")
+    with pytest.raises(SystemExit) as info:
+        cli.main(["--help"])
+    assert info.value.code == 0
+    assert "usage: jw " in capsys.readouterr().out
+
+
+def test_cli_entry_point_is_jw() -> None:
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    assert data["project"]["scripts"] == {"jw": "jweaver.cli:main"}

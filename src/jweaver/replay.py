@@ -43,7 +43,7 @@ class Replay:
             self.browser = self._pw.chromium.connect_over_cdp(self.cfg.cdp_url, no_defaults=True)
             if not self.browser.contexts:
                 raise RuntimeError(
-                    f"浏览器里没有打开的窗口（{self.cfg.cdp_url}）：请先 `jweaver launch`"
+                    f"浏览器里没有打开的窗口（{self.cfg.cdp_url}）：请先 `jw launch`"
                 )
             self.context = self.browser.contexts[0]
         except Exception:

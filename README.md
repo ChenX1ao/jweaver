@@ -2,7 +2,7 @@
 
 > 录下你在 Chrome 里做过的操作，交给 AI 复现、验证，最后变成一份能独立运行的 Playwright RPA 脚本。
 
-**English:** jweaver records what you do in the Chrome window you already use, saves a timestamped evidence chain (events, per-step screenshots, DOM snapshots, and checkpoints), then helps an AI agent replay and verify the flow before generating a standalone Playwright script. macOS only for now.
+**English:** jweaver captures what you do in the Chrome window you already use, saves a timestamped evidence chain (events, per-step screenshots, DOM snapshots, and checkpoints), then helps an AI agent replay and verify the flow before generating a standalone Playwright script. macOS only for now. The command is `jw`; the project and Python package are named `jweaver`.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -10,10 +10,12 @@
 
 jweaver 是一个给 AI agent 用的浏览器录制与回放工具：
 
+命令行命令是 `jw`，项目名和 Python 包名仍是 `jweaver`。
+
 - 它不另开无头浏览器，而是连接你**日常正在用的 Chrome**（独立登录态目录，CDP 端口默认 `9821`）。
 - 你在网页上操作时，它可以录下点击、输入、选择、跳转、滚动等全部动作。
 - 录制结束后，产出一条完整的证据链：带时间戳的操作日志、每一步的定位信息、每一步的截图和脱敏 DOM 快照，以及关键节点截图。
-- AI 读取证据链，逐步复现并自我验证；验证通过后，`jweaver generate` 生成一份可独立运行的 Playwright（Python）脚本。
+- AI 读取证据链，逐步复现并自我验证；验证通过后，`jw generate` 生成一份可独立运行的 Playwright（Python）脚本。
 
 ## 为什么做
 
@@ -38,8 +40,8 @@ uv sync --extra dev
 ### 1. 启动 jweaver 浏览器
 
 ```bash
-uv run jweaver status
-uv run jweaver launch https://example.com
+uv run jw status
+uv run jw launch https://example.com
 ```
 
 `launch` 只做一件事：用独立目录 `~/.jweaver/chrome-profile` 打开 Chrome，并带上 `--remote-debugging-port=9821`。已经在运行就直接复用，不会再开一个。
@@ -49,7 +51,7 @@ uv run jweaver launch https://example.com
 ### 2. 开始录制
 
 ```bash
-uv run jweaver record start --name demo
+uv run jw record start --name demo
 ```
 
 在 jweaver 打开的 Chrome 窗口里正常操作。右上角有一个「录制中」角标，旁边是「关键节点」按钮：
@@ -58,13 +60,13 @@ uv run jweaver record start --name demo
 - 需要给节点起名字时，用命令行：
 
   ```bash
-  uv run jweaver record checkpoint "提交前检查" --note "订单金额已确认"
+  uv run jw record checkpoint "提交前检查" --note "订单金额已确认"
   ```
 
 ### 3. 停止并查看证据链
 
 ```bash
-uv run jweaver record stop
+uv run jw record stop
 ```
 
 输出里的 `session_dir` 就是这次录制的证据目录：
@@ -100,7 +102,7 @@ uv run jweaver record stop
 ### 4. 生成并运行 Playwright 脚本
 
 ```bash
-uv run jweaver generate <session_dir>
+uv run jw generate <session_dir>
 uv run python <session_dir>/generated_script.py
 ```
 
@@ -126,7 +128,7 @@ uv run python <session_dir>/generated_script.py
                                      │ CDP（仅 127.0.0.1）
           ┌──────────────────────────┼──────────────────────────┐
           │                          │                          │
-   jweaver launch             jweaver record                AI agent
+   jw launch                  jw record                     AI agent
    （纯启动器）               （daemon + 注入 JS）          （Playwright）
                                      │
                         ┌────────────┴────────────┐
@@ -137,7 +139,7 @@ uv run python <session_dir>/generated_script.py
                         │ timeline.md / .html     │
                         └────────────┬────────────┘
                                      │
-                            jweaver generate
+                                jw generate
                                      │
                             generated_script.py
                             （Playwright sync API）
@@ -165,13 +167,13 @@ uv run python <session_dir>/generated_script.py
 查看最终生效的配置：
 
 ```bash
-uv run jweaver config
+uv run jw config
 ```
 
 注意：
 
 - Chrome 136+ 禁止对默认 user-data-dir 开远程调试，所以 jweaver 只用独立目录；指向日常 Chrome 目录会被拒绝。
-- 如果 `jweaver status` 返回 `foreign_browser: true`，说明 `9821` 被另一台 Chrome 占用。jweaver 不会接管它，请换端口或先退出那台浏览器。
+- 如果 `jw status` 返回 `foreign_browser: true`，说明 `9821` 被另一台 Chrome 占用。jweaver 不会接管它，请换端口或先退出那台浏览器。
 - 调试端口只监听 `127.0.0.1`，不要把它转发到公网。
 
 ## 生成的脚本长什么样
@@ -225,7 +227,7 @@ def step_03(pages, context):
 仓库内置两份面向 AI agent 的操作说明，可以直接安装到 Claude Code / Codex / Agents 的技能目录：
 
 ```bash
-uv run jweaver skills install --agent all
+uv run jw skills install --agent all
 ```
 
 - `jweaver`：怎么接管日常 Chrome、怎么处理弹窗和新标签页、哪些操作不能替用户做。

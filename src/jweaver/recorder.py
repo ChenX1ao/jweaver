@@ -43,7 +43,7 @@ def _require_active(cfg: Config) -> dict:
     current = active(cfg)
     if current is None:
         raise RecordError(
-            "当前没有在录制。开始录制：jweaver record start（需要 jweaver 浏览器已在运行）"
+            "当前没有在录制。开始录制：jw record start（需要 jweaver 浏览器已在运行）"
         )
     return current
 
@@ -58,13 +58,13 @@ def _tail(path: Path, lines: int = 8) -> str:
 def start(cfg: Config, name: str | None = None, timeout: float = START_TIMEOUT) -> dict:
     if not is_ready(cfg):
         raise RecordError(
-            f"调试端口 {cfg.port} 上没有 jweaver 浏览器：请先用 `jweaver launch` 启动"
+            f"调试端口 {cfg.port} 上没有 jweaver 浏览器：请先用 `jw launch` 启动"
         )
     current = active(cfg)
     if current is not None:
         raise RecordError(
             f"已经在录制中（会话 {current['stats'].get('session_id')}）。"
-            "先 `jweaver record stop` 再开始新的录制。"
+            "先 `jw record stop` 再开始新的录制。"
         )
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
     cfg.log_dir.mkdir(parents=True, exist_ok=True)

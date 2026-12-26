@@ -42,7 +42,7 @@ Repository = "https://github.com/ChenX1ao/jweaver"
 Issues = "https://github.com/ChenX1ao/jweaver/issues"
 
 [project.scripts]
-jweaver = "jweaver.cli:main"
+jw = "jweaver.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/jweaver"]

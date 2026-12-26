@@ -11,7 +11,7 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
 
 ## 三步上手
 
-1. **查状态**：`jweaver status`。`ready` 为 `false` 就 `jweaver launch [网址]`（已在运行则直接复用）。
+1. **查状态**：`jw status`。`ready` 为 `false` 就 `jw launch [网址]`（已在运行则直接复用）。
 2. **连接并操作**：用 Playwright 接管：
 
    ```python
@@ -41,19 +41,19 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
   想自己处理弹窗用 `with page.expect_event("dialog") as info: ...`，再 `info.value.accept()`。
 - 新标签页：`context.new_page()`；找已有标签页：`[p for p in context.pages if "example" in p.url]`。
 - 调试端口只在本机 `127.0.0.1` 监听，不要把它转发或暴露到网络。
-- `jweaver status` 返回 `foreign_browser: true` 时，说明 `9821` 被另一台 Chrome 占用；不要接管它，先让用户处理，或换一个端口。
-- 端口、登录态目录等配置：`jweaver config` 查看；`~/.jweaver/config.toml` 可修改。
+- `jw status` 返回 `foreign_browser: true` 时，说明 `9821` 被另一台 Chrome 占用；不要接管它，先让用户处理，或换一个端口。
+- 端口、登录态目录等配置：`jw config` 查看；`~/.jweaver/config.toml` 可修改。
 - jweaver 不提供 `quit`：它不管理 Chrome 的生命周期。需要关闭时让用户自己退出那个窗口。
 
 ## 命令速查
 
 | 命令 | 作用 |
 |---|---|
-| `jweaver status` | 是否在运行、版本、CDP endpoint、是否被别的浏览器占用 |
-| `jweaver launch [网址]` | 启动或复用 jweaver 浏览器 |
-| `jweaver record start/status/checkpoint/stop` | 录制（详见 `jweaver-record`） |
-| `jweaver generate <session_dir>` | 把录制生成可独立运行的 Playwright 脚本 |
-| `jweaver skills install --agent all` | 安装内置技能 |
-| `jweaver config` | 查看生效的配置 |
+| `jw status` | 是否在运行、版本、CDP endpoint、是否被别的浏览器占用 |
+| `jw launch [网址]` | 启动或复用 jweaver 浏览器 |
+| `jw record start/status/checkpoint/stop` | 录制（详见 `jweaver-record`） |
+| `jw generate <session_dir>` | 把录制生成可独立运行的 Playwright 脚本 |
+| `jw skills install --agent all` | 安装内置技能 |
+| `jw config` | 查看生效的配置 |
 
 所有命令输出 JSON，出错时退出码为 1、说明写在标准错误里。
