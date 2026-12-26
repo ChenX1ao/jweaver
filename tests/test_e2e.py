@@ -274,3 +274,182 @@ def test_human_typing_and_label_click_generate_one_step_each(site_server: str, c
             os.kill(pid, signal.SIGKILL)
         except OSError:
             pass
+
+
+def test_page_buttons_record_generate_and_replay(site_server: str, chrome) -> None:
+    home, port = chrome
+    launched = _cli(home, port, "launch", site_server)
+    assert launched["ready"] and launched["resident"] is True
+    pid = launched["pid"]
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            context = browser.contexts[0]
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(site_server)
+            page.wait_for_selector("#__jweaver_idle button")
+            assert page.locator("#__jweaver_idle").is_visible()
+            assert not (home / "recordings").exists()
+
+            page.click("#__jweaver_idle button")
+            page.wait_for_selector("#__jweaver_ui")
+            page.wait_for_timeout(300)
+            assert not page.locator("#__jweaver_idle").is_visible()
+            assert page.locator("#__jweaver_ui button").filter(has_text="停止").count() == 1
+
+            page.click("#btn")
+            page.fill("#name", "小明")
+            page.select_option("#city", label="上海")
+            page.click("#lnk")
+            page.wait_for_selector("#btn2")
+            page.click("#btn2")
+            page.locator("#__jweaver_ui button").filter(has_text="关键节点").click()
+            page.wait_for_timeout(300)
+            page.locator("#__jweaver_ui button").filter(has_text="停止").click()
+            page.wait_for_selector("#__jweaver_result")
+            page.wait_for_timeout(300)
+            result_text = page.locator("#__jweaver_result").inner_text()
+            assert "已保存 7 步" in result_text
+            assert "1 个关键节点" in result_text
+
+            page.locator("#__jweaver_result button").filter(has_text="生成脚本").click()
+            page.wait_for_function(
+                "document.querySelector('#__jweaver_result')?.innerText.includes('generated_script.py')"
+            )
+
+            with context.expect_page() as timeline_info:
+                page.locator("#__jweaver_result button").filter(has_text="打开时间线").click()
+            timeline_page = timeline_info.value
+            timeline_page.wait_for_url("**/timeline.html", timeout=10000)
+            timeline_page.close()
+
+            new_page = context.new_page()
+            new_page.goto(site_server)
+            new_page.wait_for_selector("#__jweaver_idle button")
+            assert new_page.locator("#__jweaver_idle").is_visible()
+
+            chrome_page = context.new_page()
+            chrome_page.goto("chrome://version/")
+            chrome_page.wait_for_selector("#__jweaver_idle button")
+            assert chrome_page.locator("#__jweaver_idle").is_visible()
+
+            ntp = context.new_page()
+            ntp.goto("chrome://newtab/")
+            ntp.wait_for_selector("#__jweaver_idle button")
+            assert ntp.locator("#__jweaver_idle").is_visible()
+
+        session_dirs = sorted((home / "recordings").iterdir())
+        assert len(session_dirs) == 1
+        session_dir = session_dirs[0]
+        for name in ("events.jsonl", "manifest.json", "timeline.md", "timeline.html"):
+            assert (session_dir / name).is_file(), name
+        assert list((session_dir / "screenshots").glob("*.png"))
+        assert list((session_dir / "dom").glob("*.html"))
+
+        events = _events(session_dir)
+        counts: dict[str, int] = {}
+        for event in events:
+            counts[event["type"]] = counts.get(event["type"], 0) + 1
+        assert counts.get("click") == 3
+        assert counts.get("input") == 1
+        assert counts.get("checkpoint") == 1
+        assert not any(
+            event["type"] == "click" and (event.get("el") or {}).get("id") == "__jweaver_idle"
+            for event in events
+        )
+
+        script = session_dir / "generated_script.py"
+        assert script.is_file()
+        run = subprocess.run(
+            [sys.executable, str(script)],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env={**os.environ, "JWEAVER_INPUT_1": "not-used"},
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "完成：7 步" in run.stdout
+
+        started = _cli(home, port, "record", "start", "--name", "cli")
+        assert started["started"] is True
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            page = browser.contexts[0].pages[0]
+            assert page.locator("#__jweaver_result").count() == 0
+            assert page.locator("#__jweaver_ui").count() == 1
+
+        ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+        residents = [
+            line for line in ps.splitlines() if "jweaver.daemon" in line and f"--port {port}" in line
+        ]
+        assert len(residents) == 1
+        stopped = _cli(home, port, "record", "stop")
+        assert stopped["recording"] is False
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            browser.new_browser_cdp_session().send("Browser.close")
+        for _ in range(50):
+            if not (home / "run" / "record.json").exists():
+                break
+            time.sleep(0.1)
+        assert not (home / "run" / "record.json").exists()
+    finally:
+        try:
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+                browser.new_browser_cdp_session().send("Browser.close")
+        except Exception:
+            pass
+        time.sleep(1)
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+
+def test_new_page_during_recording_is_recorded(site_server: str, chrome) -> None:
+    home, port = chrome
+    launched = _cli(home, port, "launch", site_server)
+    pid = launched["pid"]
+    try:
+        assert _cli(home, port, "record", "start", "--name", "newtab")["started"] is True
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            context = browser.contexts[0]
+            page = context.new_page()
+            page.goto(site_server)
+            page.wait_for_selector("#btn")
+            page.click("#btn")
+            page.wait_for_timeout(500)
+
+        stopped = _cli(home, port, "record", "stop")
+        events = _events(Path(stopped["session_dir"]))
+        pages = {event.get("page") for event in events if event.get("page")}
+        assert "p2" in pages
+        assert any(
+            event["type"] == "click"
+            and event.get("page") == "p2"
+            and (event.get("el") or {}).get("id") == "btn"
+            for event in events
+        )
+    finally:
+        try:
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+                browser.new_browser_cdp_session().send("Browser.close")
+        except Exception:
+            pass
+        time.sleep(1)
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass

@@ -28,6 +28,8 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
    需要等待、截图留证、确认闸门时，用工具箱 `from jweaver.replay import Replay`（见 `jweaver-record` 技能）。
 3. **让用户看到结果**：用 `page.bring_to_front()` 把窗口拉到最前；用 `context.new_page()` 新开标签页。
 
+打开后每个页面右上角都有一个低调的「● 录制」按钮：点它开始录制，录制中点「停止」结束，页面角落会出现结果提示（可点「生成脚本」「打开时间线」「关闭」）。常驻进程由 `jw launch`（或 `jw record start`）拉起，浏览器在它就在；页面按钮和 `jw record ...` 共用同一份录制状态。
+
 ## 规则
 
 - 连接一律写 `connect_over_cdp(..., no_defaults=True)`：不改用户浏览器的下载行为和字体/媒体设置。
@@ -42,6 +44,7 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
 - 新标签页：`context.new_page()`；找已有标签页：`[p for p in context.pages if "example" in p.url]`。
 - 调试端口只在本机 `127.0.0.1` 监听，不要把它转发或暴露到网络。
 - `jw status` 返回 `foreign_browser: true` 时，说明 `9821` 被另一台 Chrome 占用；不要接管它，先让用户处理，或换一个端口。
+- 常驻进程只在录制时注入事件监听；未录制时只有「● 录制」按钮，不上报、不落盘任何事件。
 - 端口、登录态目录等配置：`jw config` 查看；`~/.jweaver/config.toml` 可修改。
 - jweaver 不提供 `quit`：它不管理 Chrome 的生命周期。需要关闭时让用户自己退出那个窗口。
 
@@ -49,9 +52,9 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
 
 | 命令 | 作用 |
 |---|---|
-| `jw status` | 是否在运行、版本、CDP endpoint、是否被别的浏览器占用 |
-| `jw launch [网址]` | 启动或复用 jweaver 浏览器 |
-| `jw record start/status/checkpoint/stop` | 录制（详见 `jweaver-record`） |
+| `jw status` | 是否在运行、常驻进程在不在、版本、CDP endpoint、是否被别的浏览器占用 |
+| `jw launch [网址]` | 启动或复用 jweaver 浏览器，并确保常驻录制进程在运行 |
+| `jw record start/status/checkpoint/stop` | 录制（和页面按钮共用常驻进程；详见 `jweaver-record`） |
 | `jw generate <session_dir>` | 把录制生成可独立运行的 Playwright 脚本 |
 | `jw skills install --agent all` | 安装内置技能 |
 | `jw config` | 查看生效的配置 |

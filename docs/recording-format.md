@@ -42,7 +42,9 @@
 | `page_leave` | — | 页面离开 |
 | `session_end` | `events`、`checkpoints` | 录制结束 |
 
-`checkpoint_request` 是网页里「关键节点」按钮发出的内部事件。daemon 收到后会复用现有的 checkpoint 落盘逻辑，生成一条 `checkpoint` 事件；它本身不会写进 `events.jsonl`。
+`checkpoint_request` 是网页里「关键节点」按钮发出的内部事件。常驻进程收到后会复用现有的 checkpoint 落盘逻辑，生成一条 `checkpoint` 事件；它本身不会写进 `events.jsonl`。
+
+未录制时，常驻进程只往页面注入「● 录制」按钮，不上报、不落盘任何事件；录制器脚本只在录制期间注入，停止后移除。
 
 ## evidence.jsonl
 

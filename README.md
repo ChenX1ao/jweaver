@@ -37,24 +37,27 @@ cd jweaver
 uv sync --extra dev
 ```
 
-### 1. 启动 jweaver 浏览器
+### 1. 打开 jweaver 浏览器
 
 ```bash
-uv run jw status
 uv run jw launch https://example.com
 ```
 
-`launch` 只做一件事：用独立目录 `~/.jweaver/chrome-profile` 打开 Chrome，并带上 `--remote-debugging-port=9821`。已经在运行就直接复用，不会再开一个。
+`launch` 用独立目录 `~/.jweaver/chrome-profile` 打开 Chrome，带上 `--remote-debugging-port=9821`，并确保常驻录制进程在运行。浏览器已经在运行就直接复用，不会再开一个；常驻进程已经在运行也不会重复起。
+
+打开后每个页面右上角都有一个低调的「● 录制」按钮，鼠标移上去才明显。它在 Chrome 自带页面和新标签页里也会出现。
 
 > 本文的演示输出使用 `--port 9899`，因为作者的 `9821` 被日常 Chrome 占用。你本机按默认 `9821` 使用即可；端口被占用时加 `--port <其他端口>`。
 
-### 2. 开始录制
+### 2. 点「● 录制」开始
+
+在 jweaver 打开的 Chrome 窗口里正常操作。点页面右上角的「**● 录制**」就开始录制，不需要先起名字；录制中右上角是「录制中」角标，旁边有「关键节点」和「停止」两个按钮。
+
+命令行方式并列保留（适合 AI agent 或脚本）：
 
 ```bash
 uv run jw record start --name demo
 ```
-
-在 jweaver 打开的 Chrome 窗口里正常操作。右上角有一个「录制中」角标，旁边是「关键节点」按钮：
 
 - 想标记关键节点，直接点网页右上角的「**关键节点**」按钮；它会立刻隐藏角标、截图，并记一个自动编号的节点（「关键节点 1」「关键节点 2」…）。
 - 需要给节点起名字时，用命令行：
@@ -63,7 +66,11 @@ uv run jw record start --name demo
   uv run jw record checkpoint "提交前检查" --note "订单金额已确认"
   ```
 
-### 3. 停止并查看证据链
+### 3. 点「停止」
+
+点页面上的「**停止**」，角落会出现结果提示：「已保存 N 步 · M 个关键节点」，下面是「生成脚本」「打开时间线」「关闭」。点「生成脚本」后提示里会显示脚本路径（可选中复制）。
+
+命令行方式等价：
 
 ```bash
 uv run jw record stop
@@ -101,6 +108,8 @@ uv run jw record stop
 
 ### 4. 生成并运行 Playwright 脚本
 
+在结果提示里点「生成脚本」，或者用命令行：
+
 ```bash
 uv run jw generate <session_dir>
 uv run python <session_dir>/generated_script.py
@@ -128,8 +137,8 @@ uv run python <session_dir>/generated_script.py
                                      │ CDP（仅 127.0.0.1）
           ┌──────────────────────────┼──────────────────────────┐
           │                          │                          │
-   jw launch                  jw record                     AI agent
-   （纯启动器）               （daemon + 注入 JS）          （Playwright）
+   jw launch                  常驻 daemon                    AI agent
+   （启动器 + 常驻进程）       （注入按钮 + 录制会话）        （Playwright）
                                      │
                         ┌────────────┴────────────┐
                         │ 证据链                  │
@@ -148,9 +157,10 @@ uv run python <session_dir>/generated_script.py
 几个设计选择：
 
 - **连接而不是新开**：录制和回放都通过 `connect_over_cdp` 接管正在运行的 Chrome，沿用登录态。
-- **daemon 常驻**：`record start` 后录制进程在后台跑，AI 换回合、换会话都不会打断录制。
+- **常驻进程**：`jw launch` 确保常驻进程在运行；浏览器在它就在，一次录制是它里面的一个会话。空闲时只注入「● 录制」按钮，不上报、不落盘任何事件。
+- **录制时才注入录制器**：点「● 录制」或 `jw record start` 后才注入事件监听和「录制中」角标；停止后移除，回到零事件。
 - **每步都留证**：截图和 DOM 快照按事件 `seq` 落盘，`timeline` 直接可点开对照。
-- **生成脚本用 sync API**：独立脚本不需要事件循环，读起来接近普通 Python，AI 和人都容易改；jweaver 内部的录制 daemon 仍用 async API 处理 CDP。
+- **生成脚本用 sync API**：独立脚本不需要事件循环，读起来接近普通 Python，AI 和人都容易改；jweaver 内部的常驻 daemon 仍用 async API 处理 CDP。
 
 ## 配置
 

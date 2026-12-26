@@ -222,7 +222,7 @@ def test_screenshot_names_are_safe_and_unique(tmp_path: Path) -> None:
 
 
 def test_daemon_event_helpers_without_a_browser(tmp_path: Path) -> None:
-    from jweaver.daemon import RecorderDaemon
+    from jweaver.daemon import RecorderDaemon, ResidentDaemon
 
     session = RecordingSession(tmp_path / "s", port=9821)
     daemon = RecorderDaemon(session, 9821)
@@ -261,11 +261,40 @@ def test_daemon_event_helpers_without_a_browser(tmp_path: Path) -> None:
     assert len(report.read_events(tmp_path / "s")) == 5
     assert daemon.stats()["recording"] is False
 
-    async def unknown() -> None:
-        await daemon.handle_command({"cmd": "explode"})
-
     with pytest.raises(ValueError, match="未知命令"):
-        asyncio.run(unknown())
+        asyncio.run(ResidentDaemon(9821, tmp_path).handle_command({"cmd": "explode"}))
     daemon.pages.clear()
     assert asyncio.run(daemon._pick_page()) is None
     session.close()
+
+
+def test_resident_ignores_page_events_while_idle(tmp_path: Path) -> None:
+    from jweaver.daemon import ResidentDaemon
+
+    daemon = ResidentDaemon(9899, tmp_path)
+    asyncio.run(daemon._on_page_report({"page": None}, json.dumps({"type": "click"})))
+    assert not list(tmp_path.iterdir())
+
+
+def test_resident_ignores_unknown_page_commands(tmp_path: Path) -> None:
+    from jweaver.daemon import ResidentDaemon
+
+    daemon = ResidentDaemon(9899, tmp_path)
+    asyncio.run(daemon._on_page_command({}, json.dumps({"cmd": "explode"})))
+    assert daemon.errors == 0
+
+
+def test_resident_browser_disconnect_cleans_state(tmp_path: Path) -> None:
+    from jweaver.daemon import ResidentDaemon
+
+    daemon = ResidentDaemon(9899, tmp_path)
+    state = tmp_path / "record.json"
+    state.write_text("{}", encoding="utf-8")
+    socket = tmp_path / "record.sock"
+    socket.touch()
+    daemon._state_path = state
+    daemon._socket_path = socket
+    daemon._on_browser_gone()
+    assert daemon.stopped.is_set()
+    daemon._cleanup()
+    assert not state.exists() and not socket.exists()

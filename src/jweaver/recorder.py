@@ -9,7 +9,6 @@ from pathlib import Path
 from .browser import is_ready
 from .config import Config
 from .control import ControlError, send_command
-from .session import new_session_dir
 
 START_TIMEOUT = 20.0
 
@@ -23,20 +22,32 @@ def _forget(cfg: Config) -> None:
     cfg.socket_path.unlink(missing_ok=True)
 
 
-def active(cfg: Config) -> dict | None:
+def resident_active(cfg: Config) -> dict | None:
+    state = None
     if not cfg.state_path.is_file():
-        return None
+        state = None
+    else:
+        try:
+            state = json.loads(cfg.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _forget(cfg)
+            return None
     try:
-        state = json.loads(cfg.state_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        _forget(cfg)
-        return None
-    try:
-        stats = send_command(state.get("socket") or cfg.socket_path, {"cmd": "ping"}, timeout=5)
+        stats = send_command((state or {}).get("socket") or cfg.socket_path, {"cmd": "ping"}, timeout=5)
     except ControlError:
-        _forget(cfg)
+        if state is not None:
+            _forget(cfg)
         return None
+    if state is None:
+        state = {"pid": stats.get("pid"), "port": cfg.port, "socket": str(cfg.socket_path)}
     return {"state": state, "stats": stats}
+
+
+def active(cfg: Config) -> dict | None:
+    current = resident_active(cfg)
+    if current is None or not current["stats"].get("recording"):
+        return None
+    return current
 
 
 def _require_active(cfg: Config) -> dict:
@@ -55,35 +66,27 @@ def _tail(path: Path, lines: int = 8) -> str:
         return "(没有日志)"
 
 
-def start(cfg: Config, name: str | None = None, timeout: float = START_TIMEOUT) -> dict:
-    if not is_ready(cfg):
-        raise RecordError(
-            f"调试端口 {cfg.port} 上没有 jweaver 浏览器：请先用 `jw launch` 启动"
-        )
-    current = active(cfg)
+def ensure_resident(cfg: Config, timeout: float = START_TIMEOUT) -> dict:
+    current = resident_active(cfg)
     if current is not None:
-        raise RecordError(
-            f"已经在录制中（会话 {current['stats'].get('session_id')}）。"
-            "先 `jw record stop` 再开始新的录制。"
-        )
+        return current
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
     cfg.log_dir.mkdir(parents=True, exist_ok=True)
-    session_dir = new_session_dir(cfg.recordings_dir, name)
-    log_path = cfg.log_dir / f"record-{session_dir.name}.log"
+    log_path = cfg.log_dir / "resident.log"
     command = [
         sys.executable,
         "-m",
         "jweaver.daemon",
         "--port",
         str(cfg.port),
-        "--session-dir",
-        str(session_dir),
         "--socket",
         str(cfg.socket_path),
         "--state",
         str(cfg.state_path),
+        "--recordings-dir",
+        str(cfg.recordings_dir),
     ]
-    with open(log_path, "w", encoding="utf-8") as log:
+    with open(log_path, "a", encoding="utf-8") as log:
         child = subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
@@ -100,16 +103,53 @@ def start(cfg: Config, name: str | None = None, timeout: float = START_TIMEOUT) 
         except ControlError:
             time.sleep(0.2)
             continue
-        return {"started": True, "log": str(log_path), **stats}
-    raise RecordError(f"录制守护进程没能启动。日志（{log_path}）：\n{_tail(log_path)}")
+        state = {"pid": child.pid, "port": cfg.port, "socket": str(cfg.socket_path)}
+        if cfg.state_path.is_file():
+            try:
+                state = json.loads(cfg.state_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+        return {"state": state, "stats": stats}
+    raise RecordError(f"常驻进程没能启动。日志（{log_path}）：\n{_tail(log_path)}")
+
+
+def start(cfg: Config, name: str | None = None, timeout: float = START_TIMEOUT) -> dict:
+    if not is_ready(cfg):
+        raise RecordError(
+            f"调试端口 {cfg.port} 上没有 jweaver 浏览器：请先用 `jw launch` 启动"
+        )
+    current = resident_active(cfg)
+    if current is not None and current["stats"].get("recording"):
+        raise RecordError(
+            f"已经在录制中（会话 {current['stats'].get('session_id')}）。"
+            "先 `jw record stop` 再开始新的录制。"
+        )
+    if current is None:
+        current = ensure_resident(cfg, timeout=timeout)
+    try:
+        stats = send_command(
+            current["state"].get("socket") or cfg.socket_path,
+            {"cmd": "start", "name": name},
+            timeout=30,
+        )
+    except ControlError as e:
+        raise RecordError(str(e)) from e
+    stats.pop("ok", None)
+    return {"started": True, "log": str(cfg.log_dir / "resident.log"), **stats}
 
 
 def status(cfg: Config) -> dict:
-    current = active(cfg)
+    current = resident_active(cfg)
     if current is not None:
-        return {**current["stats"], "log": str(cfg.log_dir / f"record-{current['stats'].get('session_id')}.log")}
+        return {
+            **current["stats"],
+            "resident": True,
+            "resident_pid": current["state"].get("pid"),
+            "log": str(cfg.log_dir / "resident.log"),
+        }
     return {
         "recording": False,
+        "resident": False,
         "port": cfg.port,
         "browser_ready": is_ready(cfg),
     }
@@ -137,4 +177,13 @@ def stop(cfg: Config, timeout: float = 90.0) -> dict:
         raise RecordError(str(e)) from e
 
 
-__all__ = ["RecordError", "active", "checkpoint", "start", "status", "stop"]
+__all__ = [
+    "RecordError",
+    "active",
+    "checkpoint",
+    "ensure_resident",
+    "resident_active",
+    "start",
+    "status",
+    "stop",
+]

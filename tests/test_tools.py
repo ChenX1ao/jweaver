@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from jweaver import cli, recorder, replay, skills
+from jweaver import browser, cli, recorder, replay, skills
 from jweaver.config import Config
 from jweaver.control import ControlError, send_command, serve
 from jweaver.session import RecordingSession, new_session_dir
@@ -139,6 +139,71 @@ def test_start_requires_a_running_browser(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(recorder, "is_ready", lambda cfg: False)
     with pytest.raises(recorder.RecordError, match="jw launch"):
         recorder.start(Config(home=tmp_path, port=9899), name="x")
+
+
+def test_start_delegates_to_the_running_resident(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = Config(home=tmp_path, port=9899)
+    current = {"state": {"pid": 7, "socket": str(cfg.socket_path)}, "stats": {"recording": False}}
+    sent: list[tuple[str, dict]] = []
+    monkeypatch.setattr(recorder, "is_ready", lambda cfg: True)
+    monkeypatch.setattr(recorder, "resident_active", lambda cfg: current)
+    monkeypatch.setattr(recorder.subprocess, "Popen", lambda *a, **k: pytest.fail("不应再起一个进程"))
+    monkeypatch.setattr(
+        recorder,
+        "send_command",
+        lambda path, command, timeout=30: sent.append((path, command)) or {"recording": True},
+    )
+    result = recorder.start(cfg, name="demo")
+    assert sent == [(str(cfg.socket_path), {"cmd": "start", "name": "demo"})]
+    assert result["started"] is True
+
+
+def test_ensure_resident_reuses_the_running_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = Config(home=tmp_path, port=9899)
+    monkeypatch.setattr(
+        recorder,
+        "resident_active",
+        lambda cfg: {"state": {"pid": 7}, "stats": {"recording": False, "resident": True}},
+    )
+    monkeypatch.setattr(recorder.subprocess, "Popen", lambda *a, **k: pytest.fail("不应再起一个进程"))
+    assert recorder.ensure_resident(cfg)["state"]["pid"] == 7
+
+
+def test_status_reports_resident_presence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = Config(home=tmp_path, port=9899)
+    monkeypatch.setattr(recorder, "is_ready", lambda cfg: True)
+    monkeypatch.setattr(
+        recorder,
+        "resident_active",
+        lambda cfg: {"state": {"pid": 7}, "stats": {"recording": False, "resident": True}},
+    )
+    assert recorder.status(cfg)["resident"] is True
+    monkeypatch.setattr(recorder, "resident_active", lambda cfg: None)
+    assert recorder.status(cfg)["resident"] is False
+
+
+def test_launch_reuses_browser_and_starts_resident(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(browser, "launch", lambda cfg, url=None: {"ready": True, "launched": False})
+    monkeypatch.setattr(
+        recorder,
+        "ensure_resident",
+        lambda cfg: {"state": {"pid": 4242}, "stats": {"resident": True}},
+    )
+    assert cli.main(["--home", str(tmp_path), "--port", "9899", "launch"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["resident"] is True and payload["resident_pid"] == 4242
+
+
+def test_top_level_status_reports_resident(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(browser, "status", lambda cfg: {"ready": True})
+    monkeypatch.setattr(
+        recorder,
+        "resident_active",
+        lambda cfg: {"state": {"pid": 4242}, "stats": {"resident": True}},
+    )
+    assert cli.main(["--home", str(tmp_path), "--port", "9899", "status"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["resident"] is True and payload["resident_pid"] == 4242
 
 
 def test_stop_surfaces_daemon_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
