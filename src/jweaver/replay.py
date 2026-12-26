@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import random
 import sys
+import weakref
 from datetime import datetime
 from pathlib import Path
 
@@ -31,6 +32,7 @@ class Replay:
         )
         self.wait_range = wait
         self.checkpoints: list[dict] = []
+        self._watched: weakref.WeakSet = weakref.WeakSet()
         self._pw = None
         self.browser = None
         self.context = None
@@ -46,6 +48,9 @@ class Replay:
                     f"浏览器里没有打开的窗口（{self.cfg.cdp_url}）：请先 `jw launch`"
                 )
             self.context = self.browser.contexts[0]
+            self.context.on("page", self._watch_dialog)
+            for page in self.context.pages:
+                self._watch_dialog(page)
         except Exception:
             self._pw.stop()
             raise
@@ -72,7 +77,18 @@ class Replay:
         raise LookupError(f"没有网址包含 {url_part!r} 的标签页")
 
     def new_page(self):
-        return self.context.new_page()
+        page = self.context.new_page()
+        self._watch_dialog(page)
+        return page
+
+    def _watch_dialog(self, page) -> None:
+        if page in self._watched:
+            return
+        self._watched.add(page)
+        page.on("dialog", self._on_dialog)
+
+    def _on_dialog(self, dialog) -> None:
+        print(f"[弹窗] 页面有弹窗等待回应（{dialog.type}）：{dialog.message}")
 
     def human_wait(self, page=None, min_s: float | None = None, max_s: float | None = None) -> float:
         low, high = self.wait_range

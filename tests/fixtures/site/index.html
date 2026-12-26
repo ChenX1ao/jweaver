@@ -21,12 +21,22 @@
     </select></label>
     <label><input type="checkbox" id="agree" name="agree"> 同意条款</label>
     <button type="button" id="btn">点我</button>
+    <button type="button" id="confirm-btn">确认操作</button>
+    <button type="button" id="prompt-btn">输入姓名</button>
   </form>
   <p id="out"></p>
+  <p id="dialog-out"></p>
   <a id="lnk" href="next.html">去第二页</a>
   <script>
     document.getElementById('btn').addEventListener('click', () => {
       document.getElementById('out').textContent = '已点击';
+    });
+    document.getElementById('confirm-btn').addEventListener('click', () => {
+      document.getElementById('dialog-out').textContent = confirm('确定提交？') ? '已确认' : '已取消';
+    });
+    document.getElementById('prompt-btn').addEventListener('click', () => {
+      const value = prompt('请输入姓名', '');
+      document.getElementById('dialog-out').textContent = '姓名：' + (value === null ? '取消' : value);
     });
   </script>
 </body>

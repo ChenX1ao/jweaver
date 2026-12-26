@@ -1,9 +1,47 @@
+import os
+import subprocess
+import sys
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
 from jweaver.scriptgen import generate_script
 from jweaver.session import RecordingSession
+
+
+class _Handler(SimpleHTTPRequestHandler):
+    def log_message(self, *_args: object) -> None:
+        pass
+
+
+def _serve(directory: Path) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Handler, directory=str(directory)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _run(script: Path, env: dict | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        env={**os.environ, **(env or {})},
+    )
+
+
+def _out_text(context) -> str:
+    for page in context.pages:
+        try:
+            if page.locator("#out").count():
+                return page.locator("#out").inner_text()
+        except Exception:
+            pass
+    return ""
 
 
 def _write_session(directory: Path) -> RecordingSession:
@@ -230,3 +268,215 @@ def test_generate_script_uses_output_path(tmp_path: Path) -> None:
     assert target.is_file()
     result_dir = generate_script(session.dir, output=tmp_path / "out")
     assert result_dir["script"] == str(tmp_path / "out" / "generated_script.py")
+
+
+def test_generate_script_lists_dialog_choices(tmp_path: Path) -> None:
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url="http://127.0.0.1:8000/", title="实验页", t=1_100)
+    session.emit(
+        "click",
+        page="p1",
+        url="http://127.0.0.1:8000/",
+        el={"tag": "button", "id": "b", "role": "button", "text": "go", "attrs": {}},
+        t=1_200,
+    )
+    session.emit(
+        "dialog_open",
+        page="p1",
+        url="http://127.0.0.1:8000/",
+        dialogType="confirm",
+        message="确定提交？",
+        t=1_210,
+    )
+    session.emit("dialog_close", page="p1", accepted=True, t=1_220)
+    session.emit(
+        "dialog_open",
+        page="p1",
+        url="http://127.0.0.1:8000/",
+        dialogType="prompt",
+        message="请输入姓名",
+        t=1_230,
+    )
+    session.emit("dialog_close", page="p1", accepted=True, userInput="小明", t=1_240)
+    session.emit(
+        "dialog_open",
+        page="p1",
+        url="http://127.0.0.1:8000/",
+        dialogType="prompt",
+        message="请输入密码",
+        t=1_250,
+    )
+    session.emit("dialog_close", page="p1", accepted=True, userInput="******", t=1_260)
+    session.close()
+
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert "DIALOGS = [" in code
+    assert "'type': 'confirm'" in code
+    assert "'message': '确定提交？'" in code
+    assert "'accept': True" in code
+    assert "'input': '小明'" in code
+    assert "'input_label': '弹窗 3'" in code
+    assert "SECRET_ENV = {'弹窗 3': 'JWEAVER_INPUT_DIALOG_3'}" in code
+
+
+def test_generate_script_has_empty_dialog_list_without_dialogs(tmp_path: Path) -> None:
+    session = _write_session(tmp_path / "s")
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert "DIALOGS = []" in code
+
+
+def _dialog_session(directory: Path, url: str, prompt_text: str = "小明") -> RecordingSession:
+    session = RecordingSession(directory, port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=url, title="实验页", t=1_100)
+    session.emit(
+        "click",
+        page="p1",
+        url=url,
+        el={"tag": "button", "id": "b", "role": "button", "text": "go", "attrs": {}},
+        t=1_200,
+    )
+    session.emit(
+        "dialog_open",
+        page="p1",
+        url=url,
+        dialogType="prompt",
+        message="请输入姓名",
+        t=1_210,
+    )
+    session.emit("dialog_close", page="p1", accepted=True, userInput=prompt_text, t=1_220)
+    session.close()
+    return session
+
+
+def test_generated_script_fills_prompt_input(headless_chrome, tmp_path: Path) -> None:
+    port = headless_chrome
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "index.html").write_text(
+        "<meta charset=\"utf-8\"><button id=\"b\" onclick=\"document.getElementById('out').textContent="
+        "'姓名：'+prompt('请输入姓名')\">go</button><p id=\"out\"></p>",
+        encoding="utf-8",
+    )
+    server = _serve(site)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    session = _dialog_session(tmp_path / "s", url)
+    try:
+        result = generate_script(
+            session.dir,
+            cdp_endpoint=f"http://127.0.0.1:{port}",
+            wait_min=0.01,
+            wait_max=0.02,
+        )
+        run = _run(Path(result["script"]))
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "[弹窗] prompt: 请输入姓名 → 确定" in run.stdout
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            page = next(p for p in browser.contexts[0].pages if p.locator("#out").count())
+            assert page.locator("#out").inner_text() == "姓名：小明"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_generated_script_stops_on_unexpected_dialog(headless_chrome, tmp_path: Path) -> None:
+    port = headless_chrome
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "index.html").write_text(
+        "<meta charset=\"utf-8\"><button id=\"b\" onclick=\"confirm('多余弹窗')\">go</button>",
+        encoding="utf-8",
+    )
+    server = _serve(site)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=url, title="实验页", t=1_100)
+    session.emit(
+        "click",
+        page="p1",
+        url=url,
+        el={"tag": "button", "id": "b", "role": "button", "text": "go", "attrs": {}},
+        t=1_200,
+    )
+    session.close()
+    try:
+        result = generate_script(
+            session.dir,
+            cdp_endpoint=f"http://127.0.0.1:{port}",
+            wait_min=0.01,
+            wait_max=0.02,
+        )
+        run = _run(Path(result["script"]))
+        assert run.returncode != 0
+        assert "录制里没有这个弹窗" in run.stderr and "多余弹窗" in run.stderr
+        assert list((session.dir / "artifacts").glob("*/failed_*.png"))
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            page = next(p for p in browser.contexts[0].pages if p.url.startswith(url))
+            page.wait_for_function("1 + 1 === 2", timeout=3_000)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_generated_script_reads_masked_prompt_from_env(headless_chrome, tmp_path: Path) -> None:
+    port = headless_chrome
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "index.html").write_text(
+        "<meta charset=\"utf-8\"><button id=\"b\" onclick=\"document.getElementById('out').textContent="
+        "'密码：'+prompt('请输入密码')\">go</button><p id=\"out\"></p>",
+        encoding="utf-8",
+    )
+    server = _serve(site)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=url, title="实验页", t=1_100)
+    session.emit(
+        "click",
+        page="p1",
+        url=url,
+        el={"tag": "button", "id": "b", "role": "button", "text": "go", "attrs": {}},
+        t=1_200,
+    )
+    session.emit(
+        "dialog_open",
+        page="p1",
+        url=url,
+        dialogType="prompt",
+        message="请输入密码",
+        t=1_210,
+    )
+    session.emit("dialog_close", page="p1", accepted=True, userInput="******", t=1_220)
+    session.close()
+    try:
+        result = generate_script(
+            session.dir,
+            cdp_endpoint=f"http://127.0.0.1:{port}",
+            wait_min=0.01,
+            wait_max=0.02,
+        )
+        code = Path(result["script"]).read_text(encoding="utf-8")
+        assert "'input_label': '弹窗 1'" in code
+        assert "SECRET_ENV = {'弹窗 1': 'JWEAVER_INPUT_DIALOG_1'}" in code
+        run = _run(Path(result["script"]), {"JWEAVER_INPUT_DIALOG_1": "秘密"})
+        assert run.returncode == 0, run.stdout + run.stderr
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            page = next(p for p in browser.contexts[0].pages if p.locator("#out").count())
+            assert page.locator("#out").inner_text() == "密码：秘密"
+    finally:
+        server.shutdown()
+        server.server_close()

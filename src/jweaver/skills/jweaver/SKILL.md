@@ -39,6 +39,7 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
   ```
 
   想自己处理弹窗用 `with page.expect_event("dialog") as info: ...`，再 `info.value.accept()`。
+  用工具箱 `Replay` 时不用自己挂：它交给你的页面和本次会话新开的页面都自带不代答的监听器，弹窗出现时会打印提醒。
 - 新标签页：`context.new_page()`；找已有标签页：`[p for p in context.pages if "example" in p.url]`。
 - 调试端口只在本机 `127.0.0.1` 监听，不要把它转发或暴露到网络。
 - `jw status` 返回 `foreign_browser: true` 时，说明 `9821` 被另一台 Chrome 占用；不要接管它，先让用户处理，或换一个端口。

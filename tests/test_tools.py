@@ -124,6 +124,27 @@ def test_confirm_gate_blocks_unattended_runs(tmp_path: Path, monkeypatch: pytest
         replay.Replay(Config(home=tmp_path), run_dir=tmp_path / "run").confirm("即将提交")
 
 
+def test_replay_watches_dialogs_without_answering(headless_chrome, tmp_path: Path, capsys) -> None:
+    port = headless_chrome
+    with replay.Replay(Config(home=tmp_path, port=port), run_dir=tmp_path / "run") as tool:
+        page = tool.page
+        page.set_content("<button id='b'>go</button>")
+        with page.expect_event("dialog") as first:
+            page.evaluate("setTimeout(() => confirm('工具箱弹窗'), 0)")
+        dialog = first.value
+        assert dialog.type == "confirm" and dialog.message == "工具箱弹窗"
+        dialog.accept()
+
+        new_page = tool.new_page()
+        new_page.set_content("<button id='b'>go</button>")
+        with new_page.expect_event("dialog") as second:
+            new_page.evaluate("setTimeout(() => alert('第二个弹窗'), 0)")
+        second.value.accept()
+    output = capsys.readouterr().out
+    assert "页面有弹窗等待回应（confirm）：工具箱弹窗" in output
+    assert "页面有弹窗等待回应（alert）：第二个弹窗" in output
+
+
 def test_stale_state_is_cleaned_up_when_daemon_is_gone(tmp_path: Path) -> None:
     cfg = Config(home=tmp_path, port=9899)
     cfg.run_dir.mkdir(parents=True)

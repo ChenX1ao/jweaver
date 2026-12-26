@@ -26,6 +26,10 @@ class _Handler(SimpleHTTPRequestHandler):
     def log_message(self, *_args: object) -> None:
         pass
 
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -265,6 +269,138 @@ def test_human_typing_and_label_click_generate_one_step_each(site_server: str, c
         assert run.returncode == 0, run.stdout + run.stderr
         assert "完成：5 步" in run.stdout
     finally:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        time.sleep(0.8)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def test_dialog_choices_are_replayed(chrome, tmp_path: Path) -> None:
+    home, port = chrome
+    site_copy = tmp_path / "site"
+    shutil.copytree(FIXTURES, site_copy)
+    site_server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Handler, directory=str(site_copy)))
+    threading.Thread(target=site_server.serve_forever, daemon=True).start()
+    site_url = f"http://127.0.0.1:{site_server.server_address[1]}/"
+    launched = _cli(home, port, "launch", site_url)
+    assert launched["ready"]
+    pid = launched["pid"]
+    try:
+        started = _cli(home, port, "record", "start", "--name", "dialogs")
+        assert started["started"] is True
+
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            context = browser.contexts[0]
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(site_url)
+            page.wait_for_selector("#confirm-btn")
+
+            def answer(dialog):
+                if dialog.type == "prompt":
+                    dialog.accept("小明")
+                else:
+                    dialog.accept()
+
+            page.on("dialog", answer)
+            page.click("#confirm-btn")
+            page.wait_for_timeout(300)
+            assert page.locator("#dialog-out").inner_text() == "已确认"
+            page.click("#prompt-btn")
+            page.wait_for_timeout(300)
+            assert page.locator("#dialog-out").inner_text() == "姓名：小明"
+
+        stopped = _cli(home, port, "record", "stop")
+        session_dir = Path(stopped["session_dir"])
+        events = _events(session_dir)
+        closes = [event for event in events if event["type"] == "dialog_close"]
+        assert len(closes) == 2
+        assert closes[0]["accepted"] is True
+        assert closes[1]["accepted"] is True and closes[1]["userInput"] == "小明"
+
+        generated = _cli(
+            home,
+            port,
+            "generate",
+            str(session_dir),
+            "--cdp-endpoint",
+            f"http://127.0.0.1:{port}",
+            "--wait-min",
+            "0.05",
+            "--wait-max",
+            "0.15",
+        )
+        script = Path(generated["script"])
+        code = script.read_text(encoding="utf-8")
+        assert "DIALOGS = [" in code
+        assert "'message': '确定提交？'" in code
+        assert "'input': '小明'" in code
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            for page in list(browser.contexts[0].pages):
+                page.close()
+
+        run = subprocess.run(
+            [sys.executable, str(script)],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            encoding="utf-8",
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "完成：" in run.stdout
+        assert "[弹窗] confirm: 确定提交？ → 确定" in run.stdout
+        assert "[弹窗] prompt: 请输入姓名 → 确定" in run.stdout
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            page = next(p for p in browser.contexts[0].pages if p.locator("#dialog-out").count())
+            assert page.locator("#dialog-out").inner_text() == "姓名：小明"
+
+        html = (site_copy / "index.html").read_text(encoding="utf-8")
+        html = html.replace(
+            "</body>",
+            "<script>document.addEventListener('click', (event) => {"
+            "if (event.target && event.target.id === 'confirm-btn') confirm('多余弹窗');"
+            "}, true);</script></body>",
+        )
+        (site_copy / "index.html").write_text(html, encoding="utf-8")
+        generated_extra = _cli(
+            home,
+            port,
+            "generate",
+            str(session_dir),
+            "--output",
+            str(session_dir / "generated_script_extra.py"),
+            "--cdp-endpoint",
+            f"http://127.0.0.1:{port}",
+            "--wait-min",
+            "0.05",
+            "--wait-max",
+            "0.15",
+        )
+        extra_script = Path(generated_extra["script"])
+        run_extra = subprocess.run(
+            [sys.executable, str(extra_script)],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            encoding="utf-8",
+        )
+        assert run_extra.returncode != 0
+        assert "录制里没有这个弹窗" in run_extra.stderr and "多余弹窗" in run_extra.stderr
+        assert list((session_dir / "artifacts").glob("*/failed_*.png"))
+    finally:
+        site_server.shutdown()
+        site_server.server_close()
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:

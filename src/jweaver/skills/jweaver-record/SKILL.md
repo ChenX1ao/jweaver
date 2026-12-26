@@ -63,8 +63,9 @@ jw generate <session_dir>
 
 - 默认输出 `<session_dir>/generated_script.py`，默认连接 `http://127.0.0.1:9821` 上正在运行的 jweaver 浏览器。
 - 可覆盖：`--base-url`、`--cdp-endpoint`、`--wait-min`、`--wait-max`、`--headless`、`-o`。
-- 先打开脚本看顶部配置块：`BASE_URL` 是否正确、`TIMEOUT_MS` 是否够、随机等待范围、`SECRET_ENV` 需要哪些环境变量。
+- 先打开脚本看顶部配置块：`BASE_URL` 是否正确、`TIMEOUT_MS` 是否够、随机等待范围、`DIALOGS` 弹窗清单、`SECRET_ENV` 需要哪些环境变量。
 - 运行：`python <session_dir>/generated_script.py`。每一步会打印「步骤 N」，关键节点会断言 URL/标题并截图；失败会截图并以非零退出。
+- 弹窗照录制时的选择回放：`DIALOGS` 按顺序记录每个弹窗的类型、内容、确定/取消和 prompt 输入；遇到录制里没有的弹窗会打印类型和内容、截图、取消该弹窗并以非零退出。要改选择就直接改 `DIALOGS`。
 - 把 `CDP_ENDPOINT` 改成空字符串，脚本会自己启动浏览器（此时 `HEADLESS` 才生效）。
 
 需要手动逐步复现、或者要在不可逆动作前加确认闸门时，用工具箱 `jweaver.replay.Replay`：
@@ -89,6 +90,8 @@ with Replay() as r:                       # 接管 9821 上的 jweaver 浏览器
     page.get_by_role("button", name="提交").click()
     r.checkpoint(page, "提交成功")
 ```
+
+`Replay` 交给你的页面和本次会话新开的页面都自带「不代答」的弹窗监听器，弹窗出现时会打印一行提醒；想自己处理用 `page.expect_event("dialog")`。
 
 规则：
 

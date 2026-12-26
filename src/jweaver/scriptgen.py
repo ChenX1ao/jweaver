@@ -341,6 +341,57 @@ def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str
     return steps, skipped, secret_env
 
 
+def build_dialog_plan(
+    events: list[dict], used_env: set[str] | None = None
+) -> tuple[list[dict], dict[str, str]]:
+    plan: list[dict] = []
+    secret_env: dict[str, str] = {}
+    open_dialogs: dict[str, dict] = {}
+    taken = set(used_env or ())
+    for event in events:
+        kind = event.get("type")
+        page = str(event.get("page") or "")
+        if kind == "dialog_open":
+            open_dialogs[page] = event
+            continue
+        if kind != "dialog_close":
+            continue
+        opener = open_dialogs.pop(page, {})
+        entry = {
+            "type": str(opener.get("dialogType") or ""),
+            "message": str(opener.get("message") or ""),
+            "accept": bool(event.get("accepted")),
+            "input": str(event.get("userInput") or ""),
+            "input_label": "",
+        }
+        if entry["input"] == "******":
+            label = f"弹窗 {len(plan) + 1}"
+            env = f"JWEAVER_INPUT_DIALOG_{len(plan) + 1}"
+            suffix = 2
+            while env in taken:
+                env = f"JWEAVER_INPUT_DIALOG_{len(plan) + 1}_{suffix}"
+                suffix += 1
+            taken.add(env)
+            secret_env[label] = env
+            entry["input"] = ""
+            entry["input_label"] = label
+        plan.append(entry)
+    return plan, secret_env
+
+
+def _format_dialogs(dialogs: list[dict]) -> str:
+    if not dialogs:
+        return "[]"
+    lines = ["["]
+    for entry in dialogs:
+        lines.append("    {")
+        for key in ("type", "message", "accept", "input", "input_label"):
+            lines.append(f"        {key!r}: {entry.get(key, '')!r},")
+        lines.append("    },")
+    lines.append("]")
+    return "\n".join(lines)
+
+
 def _int(value: object) -> int:
     try:
         return int(value)
@@ -384,9 +435,13 @@ WAIT_MIN = {wait_min!r}
 WAIT_MAX = {wait_max!r}
 ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts" / time.strftime("%Y%m%d_%H%M%S")
 SECRET_ENV = {secret_env!r}
+DIALOGS = {dialogs}
 # =============================================================
 
 CHECKPOINTS = []
+DIALOG_SEEN = []
+DIALOG_ERRORS = []
+DIALOG_PAGE = None
 
 
 def safe_name(text):
@@ -399,9 +454,57 @@ def human_wait(page):
     return seconds
 
 
+def unexpected_dialog(dialog, index, expected=None):
+    global DIALOG_PAGE
+    message = f"录制里没有这个弹窗：{{dialog.type}}: {{dialog.message}}"
+    if expected is not None:
+        message += f"（录制里第 {{index + 1}} 个是 {{expected.get('type')}}: {{expected.get('message')}}）"
+    print(message, file=sys.stderr)
+    DIALOG_ERRORS.append(message)
+    DIALOG_PAGE = dialog.page
+    try:
+        dialog.dismiss()
+    except Exception:
+        pass
+
+
 def handle_dialog(dialog):
-    print(f"[弹窗] {{dialog.type}}: {{dialog.message}}")
-    dialog.dismiss()  # 需要自动点「确定」时改成 dialog.accept()
+    global DIALOG_PAGE
+    if DIALOG_ERRORS:
+        try:
+            dialog.dismiss()
+        except Exception:
+            pass
+        return
+    index = len(DIALOG_SEEN)
+    entry = DIALOGS[index] if index < len(DIALOGS) else None
+    if entry is None:
+        unexpected_dialog(dialog, index)
+        return
+    if entry.get("type") and dialog.type != entry["type"]:
+        unexpected_dialog(dialog, index, entry)
+        return
+    if entry.get("message") and dialog.message != entry["message"]:
+        unexpected_dialog(dialog, index, entry)
+        return
+    DIALOG_SEEN.append(dialog.type)
+    accept = bool(entry.get("accept"))
+    print(f"[弹窗] {{dialog.type}}: {{dialog.message}} → {{'确定' if accept else '取消'}}")
+    try:
+        if dialog.type == "prompt" and accept:
+            label = entry.get("input_label") or ""
+            dialog.accept(secret(label) if label else str(entry.get("input") or ""))
+        elif accept:
+            dialog.accept()
+        else:
+            dialog.dismiss()
+    except Exception as exc:
+        DIALOG_ERRORS.append(f"处理弹窗失败：{{exc}}")
+        DIALOG_PAGE = dialog.page
+        try:
+            dialog.dismiss()
+        except Exception:
+            pass
 
 
 def ensure_page(pages, context, page_id, url=""):
@@ -500,11 +603,17 @@ def run_step(number, title, func, pages, context):
     try:
         func(pages, context)
     except Exception as exc:
-        page = next(reversed(pages.values()), None)
+        page = DIALOG_PAGE or next(reversed(pages.values()), None)
         shot = screenshot_failure(page, number) if page else None
         print(f"步骤 {{number}} 失败：{{exc}}", file=sys.stderr)
         if shot:
             print(f"失败截图：{{shot}}", file=sys.stderr)
+        raise SystemExit(1)
+    if DIALOG_ERRORS:
+        page = DIALOG_PAGE or next(reversed(pages.values()), None)
+        shot = screenshot_failure(page, number) if page else None
+        if shot:
+            print(f"弹窗截图：{{shot}}", file=sys.stderr)
         raise SystemExit(1)
 '''
 
@@ -547,6 +656,7 @@ def render_script(
     headless: bool,
     secret_env: dict[str, str],
     skipped: dict[str, int],
+    dialogs: list[dict],
 ) -> str:
     generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
     header = _HEADER.format(
@@ -559,6 +669,7 @@ def render_script(
         wait_max=wait_max,
         headless=headless,
         secret_env=secret_env,
+        dialogs=_format_dialogs(dialogs),
     )
     functions: list[str] = []
     step_list: list[str] = []
@@ -608,6 +719,8 @@ def generate_script(
     if wait_min < 0 or wait_max < wait_min:
         raise ValueError("随机等待范围不合法：需要 0 <= wait_min <= wait_max")
     steps, skipped, secret_env = build_steps(events, base_url)
+    dialogs, dialog_env = build_dialog_plan(events, set(secret_env.values()))
+    secret_env.update(dialog_env)
     script_path = Path(output).expanduser() if output else directory / DEFAULT_OUTPUT_NAME
     if script_path.is_dir():
         script_path = script_path / DEFAULT_OUTPUT_NAME
@@ -622,6 +735,7 @@ def generate_script(
         wait_max=wait_max,
         headless=headless,
         secret_env=secret_env,
+        dialogs=dialogs,
         skipped=skipped,
     )
     compile(code, str(script_path), "exec")
