@@ -573,10 +573,84 @@ def test_generate_script_without_owner_field_keeps_old_names(tmp_path: Path) -> 
     session.emit("page_open", page="p1", url="http://127.0.0.1:8000/", title="实验页", t=1_100)
     session.emit("click", page="p1", url="http://127.0.0.1:8000/", el={"tag": "button", "id": "btn", "role": "button", "text": "点我", "attrs": {}}, t=1_200)
     session.emit("click", page="p1", url="http://127.0.0.1:8000/", el={"tag": "a", "role": "link", "text": "去第二页", "href": "next.html", "attrs": {}}, t=1_300)
+    session.emit(
+        "input",
+        page="p1",
+        url="http://127.0.0.1:8000/",
+        el={"tag": "input", "type": "text", "role": "textbox", "attrs": {}},
+        value="x",
+        t=1_400,
+    )
     session.close()
     result = generate_script(session.dir)
     code = Path(result["script"]).read_text(encoding="utf-8")
     assert "# 步骤 2：点击「点我」" in code
     assert "# 步骤 3：点击「去第二页」" in code
+    assert "# 步骤 4：在「textbox」输入 x" in code
     assert "unstable_steps" in result and result["unstable_steps"] == []
     assert "# ⚠ 定位不稳" not in code
+
+
+def test_text_plus_xpath_click_is_not_marked_unstable(tmp_path: Path) -> None:
+    url = "http://127.0.0.1:8000/"
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=url, title="实验页", t=1_100)
+    session.emit(
+        "click",
+        page="p1",
+        url=url,
+        el={"tag": "div", "text": "Development Mode", "attrs": {}, "path": "#modes > div:nth-of-type(1)", "rect": {"x": 1, "y": 2, "width": 3, "height": 4}},
+        t=1_200,
+    )
+    session.emit(
+        "click",
+        page="p1",
+        url=url,
+        el={"tag": "div", "attrs": {}, "path": "#modes > div:nth-of-type(2)", "rect": {"x": 1, "y": 2, "width": 3, "height": 4}},
+        t=1_300,
+    )
+    session.close()
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert result["unstable_steps"] == [3]
+    assert code.count("# ⚠ 定位不稳：只能按页面位置查找") == 1
+    step_2 = code[code.index("def step_02"):code.index("def step_03")]
+    assert step_2.index("('text', 'Development Mode'") < step_2.index("('xpath',")
+    assert "定位不稳" not in step_2
+    step_3 = code[code.index("def step_03"):code.index("STEPS = [")]
+    assert "('xpath'," in step_3 and "定位不稳" in step_3
+
+
+def test_placeholder_names_click_and_input_steps(tmp_path: Path) -> None:
+    from jweaver.locators import element_name
+
+    url = "http://127.0.0.1:8000/"
+    account = {"tag": "input", "type": "text", "role": "textbox", "placeholder": "Account", "attrs": {}}
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=url, title="登录", t=1_100)
+    session.emit("click", page="p1", url=url, el=account, t=1_200)
+    session.emit("input", page="p1", url=url, el=account, value="chen", t=1_300)
+    session.emit(
+        "input",
+        page="p1",
+        url=url,
+        el={"tag": "input", "type": "password", "placeholder": "Password", "attrs": {}},
+        value="******",
+        masked=True,
+        t=1_400,
+    )
+    session.close()
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert "# 步骤 2：点击「Account」" in code
+    assert "# 步骤 3：在「Account」输入 chen" in code
+    assert "# 步骤 4：在「Password」输入 （已打码）" in code
+    assert "SECRET_ENV = {'Password': 'JWEAVER_INPUT_PASSWORD'}" in code
+
+    owner = {"tag": "button", "role": "button", "title": "保存"}
+    assert element_name({"tag": "input", "title": "提示", "placeholder": "Account"}, owner) == "提示"
+    assert element_name({"tag": "input", "placeholder": "Account"}, owner) == "Account"
+    assert element_name({"tag": "input", "placeholder": "   "}, owner) == "保存"
+    assert element_name({"tag": "input"}) == ""

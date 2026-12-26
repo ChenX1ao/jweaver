@@ -50,7 +50,10 @@ def is_stable(candidate: Locator) -> bool:
 
 
 def is_positional(candidates: list[Locator]) -> bool:
-    return all(not is_stable(candidate) for candidate in candidates)
+    return all(
+        candidate.kind == "xpath" or (candidate.kind == "css" and not stable_css(candidate.value))
+        for candidate in candidates
+    )
 
 
 def icon_name(el: dict) -> str:
@@ -72,7 +75,7 @@ def owner_name(owner: dict) -> str:
 
 
 def element_name(el: dict, owner: dict | None = None) -> str:
-    for key in ("label", "ariaLabel", "text", "title"):
+    for key in ("label", "ariaLabel", "text", "title", "placeholder"):
         value = (el.get(key) or "").strip()
         if value:
             if key == "label" and el.get("tag") == "select":
