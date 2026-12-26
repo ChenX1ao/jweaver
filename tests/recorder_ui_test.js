@@ -202,7 +202,21 @@ const bare = element('div');
 documentBody.appendChild(bare);
 click(bare, 2);
 
+const list = element('ul', { id: 'datasets' });
+const rows = ['数据集 A', '数据集 B', '数据集 C'].map((name) => {
+  const row = element('li', { 'data-id': name }, name + '\nPostgreSQL');
+  const title = element('div', { class: 'name' }, name);
+  const kind = element('div', { class: 'type' }, 'PostgreSQL');
+  row.append(title, kind);
+  list.appendChild(row);
+  return { row, title, kind };
+});
+documentBody.appendChild(list);
+click(rows[1].kind);
+click(rows[2].row);
+click(rows[0].title);
+
 console.log('EVENTS ' + JSON.stringify(captured.filter((event) => event.type === 'click').map((event) => ({
-  seq: event.n, t: event.t, type: event.type, el: event.el, owner: event.owner, clicks: event.clicks,
+  seq: event.n, t: event.t, type: event.type, el: event.el, owner: event.owner, item: event.item, clicks: event.clicks,
 }))));
 process.exit(0);

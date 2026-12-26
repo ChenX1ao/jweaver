@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,6 +16,18 @@ from jweaver.session import RecordingSession
 class _Handler(SimpleHTTPRequestHandler):
     def log_message(self, *_args: object) -> None:
         pass
+
+    def do_GET(self) -> None:
+        if not self.path.startswith("/slow-data"):
+            super().do_GET()
+            return
+        time.sleep(3)
+        body = "慢数据已加载".encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 def _serve(directory: Path) -> ThreadingHTTPServer:
@@ -589,6 +602,7 @@ def test_generate_script_without_owner_field_keeps_old_names(tmp_path: Path) -> 
     assert "# 步骤 4：在「textbox」输入 x" in code
     assert "unstable_steps" in result and result["unstable_steps"] == []
     assert "# ⚠ 定位不稳" not in code
+    assert "这一行" not in code and "('item'," not in code
 
 
 def test_text_plus_xpath_click_is_not_marked_unstable(tmp_path: Path) -> None:
@@ -654,3 +668,92 @@ def test_placeholder_names_click_and_input_steps(tmp_path: Path) -> None:
     assert element_name({"tag": "input", "placeholder": "Account"}, owner) == "Account"
     assert element_name({"tag": "input", "placeholder": "   "}, owner) == "保存"
     assert element_name({"tag": "input"}) == ""
+
+
+def test_generate_script_scopes_row_clicks_to_their_item(tmp_path: Path) -> None:
+    from jweaver.locators import click_specs, is_positional
+
+    url = "http://127.0.0.1:8000/"
+    item = {"tag": "li", "attrs": {"data-id": "数据集 B"}, "text": "数据集 B", "path": "#datasets > li:nth-of-type(2)"}
+    event = {
+        "el": {"tag": "a", "role": "link", "text": "PostgreSQL", "href": "#", "attrs": {"data-ds": "数据集 B"}, "path": "#datasets > li:nth-of-type(2) > a:nth-of-type(1)", "rect": {"x": 1, "y": 2, "width": 3, "height": 4}},
+        "item": item,
+    }
+    specs = [(candidate.kind, candidate.value, candidate.name) for candidate in click_specs(event)]
+    assert specs[0] == ("item", {"row": "#datasets > li", "text": "数据集 B", "target": ("role", "link", "PostgreSQL")}, "")
+    assert specs[1] == ("role", "link", "PostgreSQL")
+    assert ("text", "PostgreSQL", "") in specs and specs[-1][0] == "xpath"
+    assert not is_positional(click_specs(event))
+
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=url, title="数据集", t=1_100)
+    session.emit("click", page="p1", url=url, el=event["el"], item=item, t=1_200)
+    session.close()
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert "# 步骤 2：在「数据集 B」这一行点击「PostgreSQL」" in code
+    assert result["unstable_steps"] == []
+    step_2 = code[code.index("def step_02"):code.index("STEPS = [")]
+    assert step_2.index("('item', {'row': '#datasets > li'") < step_2.index("('role', 'link', 'PostgreSQL')")
+    compile(code, "generated", "exec")
+
+    class FakeRow:
+        def get_by_role(self, role, name="", **_kwargs):
+            return ("role", role, name)
+
+    class FakePage:
+        def locator(self, selector):
+            assert selector == "#datasets > li"
+            return self
+
+        def filter(self, has_text):
+            assert has_text == "数据集 B"
+            return FakeRow()
+
+    namespace: dict = {}
+    exec(code[code.index("def make_locator"):code.index("\ndef ", code.index("def make_locator") + 1)], namespace)
+    first = click_specs(event)[0]
+    assert namespace["make_locator"](FakePage(), (first.kind, first.value, first.name)) == ("role", "link", "PostgreSQL")
+
+
+def test_generated_script_checkpoint_waits_for_title_and_network(headless_chrome, tmp_path: Path) -> None:
+    port = headless_chrome
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "index.html").write_text(
+        "<meta charset=\"utf-8\"><title>加载中</title><p id=\"slow-out\"></p><script>"
+        "setTimeout(() => { document.title = '就绪'; }, 1000);"
+        "fetch('/slow-data').then((r) => r.text()).then((t) => { document.getElementById('slow-out').textContent = t; });"
+        "</script>",
+        encoding="utf-8",
+    )
+    server = _serve(site)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=url, title="加载中", t=1_100)
+    session.emit("checkpoint", page="p1", url=url, title="就绪", label="加载完成", t=5_000)
+    session.close()
+    try:
+        result = generate_script(
+            session.dir,
+            cdp_endpoint=f"http://127.0.0.1:{port}",
+            wait_min=0.01,
+            wait_max=0.02,
+        )
+        started = time.time()
+        run = _run(Path(result["script"]))
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "[关键节点] 加载完成" in run.stdout
+        shot = next((session.dir / "artifacts").glob("*/01_*.png"))
+        assert shot.stat().st_mtime - started >= 2.5
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            page = next(p for p in browser.contexts[0].pages if p.locator("#slow-out").count())
+            assert page.title() == "就绪" and page.locator("#slow-out").inner_text() == "慢数据已加载"
+    finally:
+        server.shutdown()
+        server.server_close()

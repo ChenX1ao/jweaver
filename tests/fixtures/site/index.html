@@ -42,11 +42,28 @@
       <label><span>Production Mode</span> <input type="radio" name="mode" value="prod"></label>
     </div>
   </form>
+  <ul id="datasets">
+    <li data-id="A"><div class="ds-name">数据集 A</div><a class="ds-type" href="#" data-ds="数据集 A">PostgreSQL</a></li>
+    <li data-id="B"><div class="ds-name">数据集 B</div><a class="ds-type" href="#" data-ds="数据集 B">PostgreSQL</a></li>
+    <li data-id="C"><div class="ds-name">数据集 C</div><a class="ds-type" href="#" data-ds="数据集 C">PostgreSQL</a></li>
+  </ul>
+  <p id="detail"></p>
+  <ul id="slow-list"><li id="load-slow">加载慢数据</li></ul>
+  <p id="slow-out"></p>
   <p id="out"></p>
   <p id="dialog-out"></p>
   <a id="lnk" href="next.html">去第二页</a>
   <script>
     function iconOut(text) { document.getElementById('icon-out').textContent = text; }
+    document.querySelectorAll('.ds-type').forEach((link) => link.addEventListener('click', (event) => {
+      event.preventDefault();
+      document.getElementById('detail').textContent = '已打开：' + link.dataset.ds;
+    }));
+    document.getElementById('load-slow').addEventListener('click', () => {
+      fetch('/slow-data').then((response) => response.text()).then((text) => {
+        document.getElementById('slow-out').textContent = text;
+      });
+    });
     document.getElementById('btn').addEventListener('click', () => {
       document.getElementById('out').textContent = '已点击';
     });

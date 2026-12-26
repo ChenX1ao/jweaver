@@ -10,6 +10,7 @@ RECORDER_JS = r"""
   const CHECKPOINT_REQUEST = 'checkpoint_request';
   const INPUT_DELAY = 600;
   const CLICKABLE = 'a[href],button,label,summary,[role="button"],[role="tab"],[role="menuitem"],[role="radio"],[role="checkbox"]';
+  const ITEM = 'tr,li,[role="row"],[role="listitem"],[role="option"],[role="menuitem"],[role="treeitem"],[role="tab"]';
 
   const J = (window.__jweaver = {
     active: true,
@@ -105,26 +106,37 @@ RECORDER_JS = r"""
     if (el.getAttribute('aria-label') || el.getAttribute('title') || tipOf(el) || el.getAttribute('alt')) return true;
     return !!(textOf(el) || labelOf(el));
   }
+  function shapeOf(node) {
+    const attrs = {};
+    for (const a of node.attributes) {
+      if (!/^data-/.test(a.name)) continue;
+      attrs[a.name] = a.value.length > 120 ? a.value.slice(0, 120) + '...' : a.value;
+    }
+    const cls = typeof node.className === 'string' ? node.className : node.className && node.className.baseVal;
+    return { tag: node.tagName.toLowerCase(), id: node.id || '', role: roleOf(node), cls: clip(cls, 120), attrs };
+  }
   function ownerOf(el) {
     if (!el || !el.closest || readable(el)) return null;
     const owner = el.closest(CLICKABLE);
     if (!owner || owner === el) return null;
-    const attrs = {};
-    for (const a of owner.attributes) {
-      if (!/^data-/.test(a.name)) continue;
-      attrs[a.name] = a.value.length > 120 ? a.value.slice(0, 120) + '...' : a.value;
-    }
-    const cls = typeof owner.className === 'string' ? owner.className : owner.className && owner.className.baseVal;
-    return compact({
-      tag: owner.tagName.toLowerCase(),
-      id: owner.id || '',
-      role: roleOf(owner),
+    return compact(Object.assign(shapeOf(owner), {
       ariaLabel: clip(owner.getAttribute('aria-label'), 60),
       title: owner.getAttribute('title') || tipOf(owner),
       text: textOf(owner),
-      cls: clip(cls, 120),
-      attrs,
-    });
+    }));
+  }
+  function itemNameOf(item) {
+    const raw = item.innerText != null ? item.innerText : item.textContent;
+    const line = String(raw || '').split('\n').map((part) => part.trim()).find(Boolean) || '';
+    return clip(line, 60);
+  }
+  function itemOf(el) {
+    if (!el || !el.closest) return null;
+    const item = el.closest(ITEM);
+    if (!item || item === el || item === el.closest(CLICKABLE)) return null;
+    const text = itemNameOf(item);
+    if (!text || textOf(el) === text) return null;
+    return compact(Object.assign(shapeOf(item), { text, path: pathOf(item) }));
   }
   function roleOf(el) {
     const explicit = el.getAttribute('role');
@@ -304,6 +316,7 @@ RECORDER_JS = r"""
     report(type, {
       el: describe(target),
       owner: ownerOf(target),
+      item: itemOf(target),
       button: e.button,
       clicks: e.detail || 1,
       mods: [e.altKey && 'alt', e.ctrlKey && 'ctrl', e.metaKey && 'meta', e.shiftKey && 'shift']

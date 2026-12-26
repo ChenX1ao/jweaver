@@ -101,6 +101,10 @@ class Replay:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         index = len(self.checkpoints) + 1
         path = self.run_dir / f"{index:02d}_{safe_name(label) or 'checkpoint'}.png"
+        try:
+            page.wait_for_load_state("networkidle", timeout=5000)
+        except Exception:
+            pass
         page.screenshot(path=str(path), full_page=full_page)
         self.checkpoints.append({"index": index, "label": label, "screenshot": str(path), "url": page.url})
         print(f"[checkpoint {index}] {label} → {path}")

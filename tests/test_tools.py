@@ -85,12 +85,17 @@ def test_skills_install_honours_codex_home(tmp_path: Path, monkeypatch: pytest.M
 class FakePage:
     def __init__(self) -> None:
         self.waits: list[float] = []
+        self.calls: list[str] = []
         self.url = "https://shop.test/order"
 
     def wait_for_timeout(self, ms: float) -> None:
         self.waits.append(ms)
 
+    def wait_for_load_state(self, state: str, timeout: float | None = None) -> None:
+        self.calls.append(f"load:{state}:{timeout}")
+
     def screenshot(self, path: str, full_page: bool = False) -> None:
+        self.calls.append("screenshot")
         Path(path).write_bytes(b"\x89PNG")
 
 
@@ -109,6 +114,20 @@ def test_checkpoint_numbers_and_names_files(tmp_path: Path) -> None:
     second = tool.checkpoint(FakePage(), "完成")
     assert Path(first).name.startswith("01_打开") and Path(second).name.startswith("02_完成")
     assert len(tool.checkpoints) == 2
+
+
+def test_checkpoint_waits_for_network_idle_before_screenshot(tmp_path: Path) -> None:
+    page = FakePage()
+
+    def wait_for_load_state(state: str, timeout: float | None = None) -> None:
+        page.calls.append(f"load:{state}:{timeout}")
+        if state == "networkidle":
+            raise RuntimeError("busy")
+
+    page.wait_for_load_state = wait_for_load_state
+    tool = replay.Replay(Config(home=tmp_path), run_dir=tmp_path / "run", auto_confirm=True)
+    tool.checkpoint(page, "加载完成")
+    assert page.calls == ["load:networkidle:5000", "screenshot"]
 
 
 def test_confirm_gate_blocks_unattended_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

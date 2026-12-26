@@ -12,7 +12,7 @@ _MAX_TEXT = 60
 _NAMED_ROLES = {"button", "link", "heading", "option", "menuitem", "tab", "checkbox", "radio"}
 _TEST_ID_ATTRS = ("data-testid", "data-test-id", "data-test")
 _SKIP_DATA_ATTRS = set(_TEST_ID_ATTRS) | {"data-reactid", "data-reactroot"}
-_STABLE_KINDS = {"role", "label", "placeholder", "title", "testid", "data"}
+_STABLE_KINDS = {"role", "label", "placeholder", "title", "testid", "data", "item"}
 _ICON_PREFIX = re.compile(r"^(?:icon|ic|i|sprite)[-_]", re.IGNORECASE)
 _SVG_TAGS = {
     "svg", "g", "use", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "tspan",
@@ -115,12 +115,37 @@ def owner_candidates(owner: dict) -> list[Locator]:
     return list(dict.fromkeys(out))
 
 
+def item_candidate(item: dict, specs: list[Locator]) -> Locator | None:
+    target = next((candidate for candidate in specs if candidate.kind != "xpath"), None)
+    text = str(item.get("text") or "").strip()
+    if text.endswith("..."):
+        text = text[:-3].strip()
+    row = _row_selector(item)
+    if target is None or not text or not row:
+        return None
+    return Locator("item", {"row": row, "text": text, "target": (target.kind, target.value, target.name)})
+
+
+def _row_selector(item: dict) -> str:
+    path = str(item.get("path") or "")
+    if path:
+        parts = path.split(" > ")
+        parts[-1] = re.sub(r":nth-of-type\(\d+\)$", "", parts[-1])
+        return " > ".join(parts)
+    tag = str(item.get("tag") or "")
+    role = str(item.get("role") or "")
+    return tag if tag in ("tr", "li") else (f'[role="{role}"]' if role else tag)
+
+
 def click_specs(event: dict) -> list[Locator]:
     own = locator_candidates(event)
     owner = event.get("owner")
-    if not isinstance(owner, dict):
-        return own
-    merged = list(dict.fromkeys(owner_candidates(owner) + own))
+    merged = own if not isinstance(owner, dict) else list(dict.fromkeys(owner_candidates(owner) + own))
+    item = event.get("item")
+    if isinstance(item, dict):
+        scoped = item_candidate(item, merged)
+        if scoped is not None:
+            merged = [scoped] + merged
     return sorted(merged, key=lambda candidate: candidate.kind == "xpath")
 
 
@@ -137,7 +162,7 @@ def unstable_clicks(events: list[dict]) -> set[int]:
 @dataclass(frozen=True)
 class Locator:
     kind: str
-    value: str
+    value: str | dict
     name: str = ""
 
 

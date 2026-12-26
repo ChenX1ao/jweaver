@@ -67,13 +67,22 @@ def _initial_url(events: list[dict]) -> str:
     return ""
 
 
+def _item_scope(event: dict, name: str) -> str:
+    item = event.get("item") if isinstance(event.get("item"), dict) else {}
+    text = str(item.get("text") or "").strip()
+    return text if text and text != name else ""
+
+
 def _title(event: dict) -> str:
     kind = event.get("type", "")
     name = _event_name(event)
+    scope = _item_scope(event, name)
     if kind == "click":
-        return f"点击「{name}」" if name else "点击页面"
+        title = f"点击「{name}」" if name else "点击页面"
+        return f"在「{scope}」这一行{title}" if scope else title
     if kind == "contextmenu":
-        return f"右键点击「{name}」" if name else "右键点击页面"
+        title = f"右键点击「{name}」" if name else "右键点击页面"
+        return f"在「{scope}」这一行{title}" if scope else title
     if kind == "input":
         value = "（已打码）" if event.get("masked") else str(event.get("value", ""))
         return f"在「{name}」输入 {value}" if name else f"输入 {value}"
@@ -534,6 +543,9 @@ def make_locator(page, spec):
         return page.get_by_text(value, exact=True)
     if kind == "css":
         return page.locator(value)
+    if kind == "item":
+        row = page.locator(value["row"]).filter(has_text=value["text"])
+        return make_locator(row, value["target"])
     if kind == "xpath":
         return page.locator("xpath=" + value)
     raise ValueError(f"未知定位方式：{{kind}}")
@@ -572,7 +584,25 @@ def screenshot_failure(page, step):
     return path
 
 
+def settle(page, expected_url, expected_title):
+    deadline = time.time() + TIMEOUT_MS / 1000
+    while True:
+        url_ok = not expected_url or page.url.split("?", 1)[0].startswith(expected_url.split("?", 1)[0])
+        try:
+            title_ok = not expected_title or page.title() == expected_title
+        except Exception:
+            title_ok = False
+        if (url_ok and title_ok) or time.time() >= deadline:
+            return
+        page.wait_for_timeout(100)
+
+
 def checkpoint(page, label, expected_url="", expected_title=""):
+    settle(page, expected_url, expected_title)
+    try:
+        page.wait_for_load_state("networkidle", timeout=5000)
+    except Exception:
+        pass
     actual_url = page.url
     if expected_url and not actual_url.split("?", 1)[0].startswith(expected_url.split("?", 1)[0]):
         raise AssertionError(f"关键节点「{{label}}」URL 不符：期望 {{expected_url}}，实际 {{actual_url}}")

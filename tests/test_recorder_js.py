@@ -68,6 +68,13 @@ def test_recorder_records_clickable_owner_for_icon_clicks(tmp_path: Path) -> Non
     assert "owner" not in clicks[6] and clicks[6]["el"]["label"] == "Development Mode"
     assert "owner" not in clicks[7] and clicks[7]["el"]["label"] == "Development Mode"
     assert "owner" not in clicks[8] and clicks[8]["clicks"] == 2
+    assert clicks[9]["item"] == {
+        "tag": "li",
+        "attrs": {"data-id": "数据集 B"},
+        "text": "数据集 B",
+        "path": "body > ul:nth-of-type(1) > li:nth-of-type(2)",
+    }
+    assert "item" not in clicks[10] and "item" not in clicks[11]
 
     for seq in clicks:
         clicks[seq]["page"] = "p1"

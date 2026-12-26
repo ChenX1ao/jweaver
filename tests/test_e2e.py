@@ -30,6 +30,18 @@ class _Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
+    def do_GET(self) -> None:
+        if not self.path.startswith("/slow-data"):
+            super().do_GET()
+            return
+        time.sleep(3)
+        body = "慢数据已加载".encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -492,6 +504,96 @@ def test_icon_buttons_and_label_clicks(site_server: str, chrome) -> None:
             page = next(p for p in browser.contexts[0].pages if p.locator("#icon-out").count())
             assert page.locator("#icon-out").inner_text() == "copied"
             assert page.locator("input[value=dev]").is_checked()
+    finally:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        time.sleep(0.8)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def test_row_items_and_slow_checkpoint(site_server: str, chrome) -> None:
+    home, port = chrome
+    launched = _cli(home, port, "launch", site_server)
+    assert launched["ready"]
+    pid = launched["pid"]
+    try:
+        started = _cli(home, port, "record", "start", "--name", "rows")
+        assert started["started"] is True
+
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            context = browser.contexts[0]
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(site_server)
+            page.wait_for_selector("#datasets li")
+            page.locator("#datasets li").nth(1).locator(".ds-type").click()
+            page.wait_for_timeout(200)
+            assert page.locator("#detail").inner_text() == "已打开：数据集 B"
+            page.click("#load-slow")
+            page.wait_for_timeout(4500)
+            assert page.locator("#slow-out").inner_text() == "慢数据已加载"
+            page.wait_for_selector("#__jweaver_ui button")
+            page.locator("#__jweaver_ui span").nth(1).click()
+            page.click("#__jweaver_ui button")
+            page.wait_for_timeout(600)
+
+        time.sleep(1.5)
+        stopped = _cli(home, port, "record", "stop")
+        session_dir = Path(stopped["session_dir"])
+        events = _events(session_dir)
+        row_click = next(event for event in events if event["type"] == "click" and event.get("item"))
+        assert row_click["item"]["text"] == "数据集 B" and row_click["item"]["tag"] == "li"
+
+        generated = _cli(
+            home,
+            port,
+            "generate",
+            str(session_dir),
+            "--cdp-endpoint",
+            f"http://127.0.0.1:{port}",
+            "--wait-min",
+            "0.05",
+            "--wait-max",
+            "0.15",
+        )
+        assert generated["steps"] == 4 and generated["checkpoints"] == 1
+        assert generated["unstable_steps"] == []
+        code = Path(generated["script"]).read_text(encoding="utf-8")
+        assert "# 步骤 2：在「数据集 B」这一行点击「PostgreSQL」" in code
+        assert "# 步骤 3：点击「加载慢数据」" in code
+        assert "# 步骤 4：关键节点「关键节点 1」" in code
+        step_2 = code[code.index("def step_02"):code.index("def step_03")]
+        assert step_2.index("('item', {'row': '#datasets > li', 'text': '数据集 B'") < step_2.index("('role', 'link', 'PostgreSQL')")
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            for page in list(browser.contexts[0].pages):
+                page.close()
+
+        replay_started = time.time()
+        run = subprocess.run(
+            [sys.executable, str(generated["script"])],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            encoding="utf-8",
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "[关键节点] 关键节点 1" in run.stdout
+        shot = next((session_dir / "artifacts").glob("*/01_*.png"))
+        assert shot.stat().st_mtime - replay_started >= 2.5
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            page = next(p for p in browser.contexts[0].pages if p.locator("#detail").count())
+            assert page.locator("#detail").inner_text() == "已打开：数据集 B"
+            assert page.locator("#slow-out").inner_text() == "慢数据已加载"
     finally:
         try:
             os.kill(pid, signal.SIGTERM)
