@@ -467,8 +467,8 @@ def test_icon_buttons_and_label_clicks(site_server: str, chrome) -> None:
         assert generated["steps"] == 5
         assert generated["unstable_steps"] == [4]
         code = Path(generated["script"]).read_text(encoding="utf-8")
-        assert "# 步骤 2：点击「save」" in code
-        assert "# 步骤 3：点击「trash」" in code
+        assert "# 步骤 2：点击「保存」" in code
+        assert "# 步骤 3：点击「删除」" in code
         assert "# 步骤 4：点击「图标按钮」" in code
         assert "# 步骤 5：点击「Development Mode」" in code
         assert code.count("# ⚠ 定位不稳：只能按页面位置查找") == 1

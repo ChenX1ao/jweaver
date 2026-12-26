@@ -303,7 +303,7 @@ def test_timeline_marks_positional_clicks_and_names_icon_buttons(tmp_path: Path)
 
     report.write_reports(tmp_path / "s1", {"port": 9821})
     markdown = (tmp_path / "s1" / "timeline.md").read_text(encoding="utf-8")
-    assert "| 点击 | save | - |" in markdown
+    assert "| 点击 | 保存 | - |" in markdown
     assert f"| 点击 | 图标按钮 | {report.UNSTABLE_NOTE} |" in markdown
     assert "unstable_steps" in markdown
     html = (tmp_path / "s1" / "timeline.html").read_text(encoding="utf-8")

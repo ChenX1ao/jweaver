@@ -520,8 +520,8 @@ def test_generate_script_names_icon_buttons_and_marks_positional_steps(tmp_path:
     session = _icon_session(tmp_path / "s")
     result = generate_script(session.dir)
     code = Path(result["script"]).read_text(encoding="utf-8")
-    assert "# 步骤 2：点击「save」" in code
-    assert "# 步骤 3：点击「trash」" in code
+    assert "# 步骤 2：点击「保存」" in code
+    assert "# 步骤 3：点击「删除」" in code
     assert "# 步骤 4：点击「图标按钮」" in code
     assert "# 步骤 5：点击「图标按钮」" in code
     assert "「div」" not in code and "「rect」" not in code and "「use」" not in code
@@ -534,16 +534,18 @@ def test_generate_script_names_icon_buttons_and_marks_positional_steps(tmp_path:
     compile(code, "generated", "exec")
 
 
-def test_step_name_priority_text_title_icon_then_owner() -> None:
+def test_step_name_priority_text_title_owner_then_icon() -> None:
     from jweaver.locators import element_name
 
     owner = {"tag": "button", "role": "button", "text": "所属按钮", "title": "提示"}
     assert element_name({"tag": "span", "text": "可见文字"}, owner) == "可见文字"
     assert element_name({"tag": "span", "title": "提示文字"}, owner) == "提示文字"
-    assert element_name({"tag": "use", "attrs": {"href": "#icon-save"}}, owner) == "save"
-    assert element_name({"tag": "use", "attrs": {"xlink:href": "#icon_trash"}}, owner) == "trash"
+    assert element_name({"tag": "use", "attrs": {"href": "#icon-save"}}, owner) == "所属按钮"
+    assert element_name({"tag": "use", "attrs": {"href": "#icon-save"}}, {"tag": "button", "title": "保存"}) == "保存"
     assert element_name({"tag": "rect", "attrs": {}}, owner) == "所属按钮"
     assert element_name({"tag": "rect", "attrs": {}}, {"tag": "div", "role": "tab", "title": "SQL"}) == "SQL"
+    assert element_name({"tag": "use", "attrs": {"href": "#icon-save"}}) == "save"
+    assert element_name({"tag": "use", "attrs": {"xlink:href": "#icon_trash"}}) == "trash"
     assert element_name({"tag": "rect", "attrs": {}}) == ""
 
 

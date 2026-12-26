@@ -79,12 +79,11 @@ def element_name(el: dict, owner: dict | None = None) -> str:
                 value = clean_select_label(value, el.get("text"))
             if value:
                 return value
-    name = icon_name(el)
-    if name:
-        return name
     if isinstance(owner, dict):
-        return owner_name(owner)
-    return ""
+        name = owner_name(owner)
+        if name:
+            return name
+    return icon_name(el)
 
 
 def owner_candidates(owner: dict) -> list[Locator]:
