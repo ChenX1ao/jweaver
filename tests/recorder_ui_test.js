@@ -37,7 +37,6 @@ class Element {
     let current = this;
     while (current) {
       if (selector === '#' + current.id) return current;
-      if (selector === '[data-jweaver-ui]' && current.attributes['data-jweaver-ui']) return current;
       current = current.parentElement;
     }
     return null;
@@ -89,16 +88,8 @@ global.__jweaverReport = (raw) => {
   captured.push(JSON.parse(raw));
   return Promise.resolve();
 };
-const commands = [];
-global.__jweaverCommand = (raw) => {
-  commands.push(JSON.parse(raw));
-  return Promise.resolve();
-};
 
 const source = fs.readFileSync(process.argv[2], 'utf8');
-if (process.argv[3]) {
-  (0, eval)(fs.readFileSync(process.argv[3], 'utf8'));
-}
 (0, eval)(source);
 
 const box = document.getElementById('__jweaver_ui');
@@ -122,61 +113,5 @@ console.log('CHECKPOINT_OK');
 window.__jweaver.setUiVisible(false);
 if (box.style.display !== 'none') throw new Error('UI was not hidden');
 console.log('UI_HIDDEN');
-
-if (process.argv[3]) {
-  const findButton = (root, text) => {
-    const walk = (node) => {
-      for (const child of node.children || []) {
-        if (child.tagName === 'BUTTON' && child.textContent === text) return child;
-        const found = walk(child);
-        if (found) return found;
-      }
-      return null;
-    };
-    return walk(root);
-  };
-
-  const idle = document.getElementById('__jweaver_idle');
-  if (!idle) throw new Error('idle button was not created');
-  const idleButton = findButton(idle, '● 录制');
-  if (!idleButton) throw new Error('idle button text was wrong');
-  const beforeStart = commands.length;
-  document.dispatch('click', { target: idleButton, composedPath: () => [idleButton], preventDefault() {}, stopPropagation() {} });
-  idleButton.dispatch('click', { preventDefault() {}, stopPropagation() {} });
-  if (commands.slice(beforeStart).filter((item) => item.cmd === 'start').length !== 1) {
-    throw new Error('start command was not sent');
-  }
-  console.log('IDLE_START_OK');
-
-  if (idle.style.display !== 'none') throw new Error('idle button was not hidden while recording');
-  const stop = findButton(box, '停止');
-  if (!stop) throw new Error('stop button was not created');
-  const beforeStop = commands.length;
-  document.dispatch('click', { target: stop, composedPath: () => [stop], preventDefault() {}, stopPropagation() {} });
-  stop.dispatch('click', { preventDefault() {}, stopPropagation() {} });
-  if (commands.slice(beforeStop).filter((item) => item.cmd === 'stop').length !== 1) {
-    throw new Error('stop command was not sent');
-  }
-  console.log('STOP_OK');
-
-  window.__jweaverResident.showResult({ events: 13, steps: 8, checkpoints: 1, timeline: '/tmp/timeline.md' });
-  const result = document.getElementById('__jweaver_result');
-  if (!result) throw new Error('result was not shown');
-  const generate = findButton(result, '生成脚本');
-  if (!generate) throw new Error('generate button was not created');
-  const beforeGenerate = commands.length;
-  document.dispatch('click', { target: generate, composedPath: () => [generate], preventDefault() {}, stopPropagation() {} });
-  generate.dispatch('click', { preventDefault() {}, stopPropagation() {} });
-  if (commands.slice(beforeGenerate).filter((item) => item.cmd === 'generate').length !== 1) {
-    throw new Error('generate command was not sent');
-  }
-  console.log('GENERATE_OK');
-
-  if (captured.some((event) => event.type === 'click')) {
-    throw new Error('jweaver UI click was recorded as a page click');
-  }
-  console.log('UI_CLICKS_NOT_RECORDED');
-  console.log('RESIDENT_OK');
-}
 
 process.exit(0);

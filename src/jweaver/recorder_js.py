@@ -4,7 +4,6 @@ RECORDER_JS = r"""
   if (window.__jweaver) return;
 
   const BIND = '__jweaverReport';
-  const COMMAND = '__jweaverCommand';
   const SENSITIVE = /pass|pwd|secret|token|card|cvv|otp|密码|口令|验证码/i;
   const MASK = '******';
   const UI_ID = '__jweaver_ui';
@@ -263,7 +262,7 @@ RECORDER_JS = r"""
   }
   function isUiEvent(e) {
     const el = targetOf(e);
-    return !!(el && el.closest && el.closest('[data-jweaver-ui]'));
+    return !!(el && el.closest && el.closest('#' + UI_ID));
   }
   function onPointer(e, type) {
     if (!J.active) return;
@@ -365,7 +364,6 @@ RECORDER_JS = r"""
     if (!box) {
       box = document.createElement('div');
       box.id = UI_ID;
-      box.setAttribute('data-jweaver-ui', '1');
       box.setAttribute('style',
         'position:fixed;top:12px;right:12px;z-index:2147483647;display:flex;align-items:center;gap:6px;' +
         'background:#111;color:#fff;padding:5px 8px;border-radius:999px;' +
@@ -389,30 +387,10 @@ RECORDER_JS = r"""
         button.textContent = '\u2713 \u5df2\u8bb0\u5f55';
         setTimeout(() => { button.textContent = '\u5173\u952e\u8282\u70b9'; }, 800);
       });
-      const stop = document.createElement('button');
-      stop.type = 'button';
-      stop.textContent = '\u505c\u6b62';
-      stop.setAttribute('style',
-        'pointer-events:auto;border:1px solid #ff7875;background:transparent;color:#ff7875;border-radius:999px;' +
-        'padding:1px 8px;font:inherit;cursor:pointer');
-      stop.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!J.active) return;
-        if (typeof window[COMMAND] === 'function') {
-          try {
-            const p = window[COMMAND](JSON.stringify({ cmd: 'stop' }));
-            if (p && typeof p.catch === 'function') p.catch(() => {});
-          } catch (err) {}
-        }
-      });
-      box.append(dot, label, button, stop);
+      box.append(dot, label, button);
       box.addEventListener('click', (e) => e.stopPropagation());
       box.addEventListener('contextmenu', (e) => e.stopPropagation());
       document.body.appendChild(box);
-      if (window.__jweaverResident && window.__jweaverResident.hideIdle) {
-        window.__jweaverResident.hideIdle();
-      }
     }
     box.style.display = 'flex';
   }
@@ -448,170 +426,10 @@ RECORDER_JS = r"""
     J.timers.clear();
     clearInterval(flushTimer);
     if (window.open === J.openHack) window.open = origOpen;
-    if (window.__jweaverResident && window.__jweaverResident.showIdle) {
-      window.__jweaverResident.showIdle();
-    }
     const box = document.getElementById(UI_ID);
     if (box) box.remove();
     try { delete window.__jweaver; } catch (e) { window.__jweaver = undefined; }
   };
   J.openHack = window.open;
-})();
-"""
-
-RESIDENT_JS = r"""
-(() => {
-  if (window.__jweaverResident) return;
-
-  const BIND = '__jweaverCommand';
-  const IDLE_ID = '__jweaver_idle';
-  const RESULT_ID = '__jweaver_result';
-
-  function command(payload) {
-    if (typeof window[BIND] !== 'function') return;
-    try {
-      const p = window[BIND](JSON.stringify(payload));
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch (e) {}
-  }
-
-  function ensureBody(fn) {
-    if (!document.body) {
-      document.addEventListener('DOMContentLoaded', fn, { once: true });
-      return false;
-    }
-    return true;
-  }
-
-  function createIdle() {
-    if (window !== window.top) return;
-    if (!ensureBody(createIdle)) return;
-    let box = document.getElementById(IDLE_ID);
-    if (!box) {
-      box = document.createElement('div');
-      box.id = IDLE_ID;
-      box.setAttribute('data-jweaver-ui', '1');
-      box.setAttribute('style',
-        'position:fixed;top:12px;right:12px;z-index:2147483647;display:flex;align-items:center;' +
-        'background:rgba(17,17,17,.72);color:#fff;padding:4px 10px;border-radius:999px;' +
-        'font:12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.25);' +
-        'opacity:.45;transition:opacity .15s;user-select:none;cursor:pointer');
-      box.addEventListener('mouseenter', () => { box.style.opacity = '1'; });
-      box.addEventListener('mouseleave', () => { box.style.opacity = '.45'; });
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = '\u25cf \u5f55\u5236';
-      button.setAttribute('style',
-        'border:0;background:transparent;color:#fff;font:inherit;padding:0;cursor:pointer');
-      button.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        command({ cmd: 'start' });
-      });
-      box.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        command({ cmd: 'start' });
-      });
-      box.addEventListener('contextmenu', (e) => e.stopPropagation());
-      box.appendChild(button);
-      document.body.appendChild(box);
-    }
-    box.style.display = 'flex';
-    if (window.__jweaver && window.__jweaver.active) box.style.display = 'none';
-  }
-
-  function removeResult() {
-    const box = document.getElementById(RESULT_ID);
-    if (box) box.remove();
-  }
-
-  function button(text, action) {
-    const el = document.createElement('button');
-    el.type = 'button';
-    el.textContent = text;
-    el.setAttribute('style',
-      'border:1px solid rgba(255,255,255,.65);background:transparent;color:#fff;border-radius:999px;' +
-      'padding:1px 8px;font:inherit;cursor:pointer');
-    el.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      action();
-    });
-    return el;
-  }
-
-  function showResult(result) {
-    if (window !== window.top) return;
-    if (!ensureBody(() => showResult(result))) return;
-    removeResult();
-    const box = document.createElement('div');
-    box.id = RESULT_ID;
-    box.setAttribute('data-jweaver-ui', '1');
-    box.setAttribute('style',
-      'position:fixed;top:48px;right:12px;z-index:2147483647;display:flex;flex-direction:column;gap:5px;' +
-      'background:rgba(17,17,17,.92);color:#fff;padding:8px 10px;border-radius:10px;' +
-      'font:12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.3);' +
-      'max-width:min(420px,calc(100vw - 24px));user-select:none');
-    box.addEventListener('click', (e) => e.stopPropagation());
-    box.addEventListener('contextmenu', (e) => e.stopPropagation());
-    const info = document.createElement('div');
-    info.textContent = '\u5df2\u4fdd\u5b58 ' + (result.steps || result.events || 0) + ' \u6b65 \u00b7 ' +
-      (result.checkpoints || 0) + ' \u4e2a\u5173\u952e\u8282\u70b9';
-    box.appendChild(info);
-    const actions = document.createElement('div');
-    actions.setAttribute('style', 'display:flex;gap:6px;flex-wrap:wrap');
-    const generate = button('\u751f\u6210\u811a\u672c', () => {
-      generate.textContent = '\u751f\u6210\u4e2d\u2026';
-      command({ cmd: 'generate' });
-    });
-    actions.appendChild(generate);
-    if (result.timeline) {
-      actions.appendChild(button('\u6253\u5f00\u65f6\u95f4\u7ebf', () => command({ cmd: 'open_timeline' })));
-    }
-    actions.appendChild(button('\u5173\u95ed', () => command({ cmd: 'close_result' })));
-    box.appendChild(actions);
-    if (result.script) {
-      const path = document.createElement('div');
-      path.setAttribute('style', 'user-select:text;word-break:break-all;color:#9fe3a1');
-      path.textContent = result.script;
-      box.appendChild(path);
-    }
-    if (result.timeline) {
-      const path = document.createElement('div');
-      path.setAttribute('style', 'user-select:text;word-break:break-all;color:#cfcfcf');
-      path.textContent = result.timeline;
-      box.appendChild(path);
-    }
-    if (result.error) {
-      const error = document.createElement('div');
-      error.setAttribute('style', 'color:#ff9f9f');
-      error.textContent = result.error;
-      box.appendChild(error);
-    }
-    document.body.appendChild(box);
-  }
-
-  window.__jweaverResident = {
-    hideIdle() {
-      const box = document.getElementById(IDLE_ID);
-      if (box) box.style.display = 'none';
-    },
-    showIdle() {
-      createIdle();
-    },
-    hideResult() {
-      removeResult();
-    },
-    showResult,
-    showError(message) {
-      showResult({ events: 0, checkpoints: 0, error: String(message || '') });
-    },
-  };
-
-  createIdle();
-  if (window.__jweaver && window.__jweaver.active) {
-    window.__jweaverResident.hideIdle();
-  }
 })();
 """

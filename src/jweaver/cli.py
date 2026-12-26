@@ -22,21 +22,21 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, help="Chrome 调试端口（默认 9821）")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    launch = sub.add_parser("launch", help="启动 jweaver 浏览器（已在运行则复用），并确保常驻录制进程在运行")
+    launch = sub.add_parser("launch", help="启动 jweaver 浏览器（已在运行则复用）")
     launch.add_argument("url", nargs="?", help="启动后打开的网址")
 
-    sub.add_parser("status", help="查看 jweaver 浏览器、常驻进程和录制状态")
+    sub.add_parser("status", help="查看 jweaver 浏览器状态和 CDP endpoint")
 
     record = sub.add_parser("record", help="录制网页操作")
     record_sub = record.add_subparsers(dest="record_command", required=True)
-    start = record_sub.add_parser("start", help="开始录制（由常驻进程接管，可跨 AI 回合）")
+    start = record_sub.add_parser("start", help="开始录制（后台常驻，可跨 AI 回合）")
     start.add_argument("--name", help="给这次录制起个名字，会出现在目录名里")
     record_sub.add_parser("status", help="查看录制状态")
     checkpoint = record_sub.add_parser("checkpoint", help="截一张图，记为关键节点")
     checkpoint.add_argument("label", help="节点名称，例如「确认订单」")
     checkpoint.add_argument("--note", help="备注")
     checkpoint.add_argument("--page", help="指定标签页（编号如 p2，或网址片段）；缺省用最近操作的标签页")
-    record_sub.add_parser("stop", help="结束录制并生成证据链（常驻进程保留）")
+    record_sub.add_parser("stop", help="结束录制并生成证据链")
 
     generate = sub.add_parser("generate", help="把录制会话生成可独立运行的 Playwright 脚本")
     generate.add_argument("session_dir", help="`jw record stop` 返回的 session_dir")
@@ -59,18 +59,9 @@ def _parser() -> argparse.ArgumentParser:
 def _dispatch(args: argparse.Namespace, cfg):
     cmd = args.command
     if cmd == "launch":
-        result = browser.launch(cfg, url=args.url)
-        resident = recorder.ensure_resident(cfg)
-        result["resident"] = True
-        result["resident_pid"] = resident["state"].get("pid")
-        return result
+        return browser.launch(cfg, url=args.url)
     if cmd == "status":
-        result = browser.status(cfg)
-        resident = recorder.resident_active(cfg)
-        result["resident"] = resident is not None
-        if resident is not None:
-            result["resident_pid"] = resident["state"].get("pid")
-        return result
+        return browser.status(cfg)
     if cmd == "record":
         if args.record_command == "start":
             return recorder.start(cfg, name=args.name)
