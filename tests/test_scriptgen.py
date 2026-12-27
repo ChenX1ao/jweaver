@@ -252,6 +252,38 @@ def test_generate_script_navigation_fallback_conditions(tmp_path: Path) -> None:
     assert "直接打开跳转后的地址" not in code
 
 
+def test_generate_script_fallback_uses_timestamps_not_file_order(tmp_path: Path) -> None:
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=900)
+    session.emit("page_enter", page="p1", url="http://127.0.0.1:8000/", title="起始页", t=1_000)
+    session.emit("page_open", page="p2", url="chrome://new-tab-page/", title="新标签页", t=1_100)
+    session.emit("page_enter", page="p2", url="chrome://new-tab-page/", title="新标签页", t=1_200)
+    session.emit("navigation", page="p2", url="https://system.example/", t=2_000)
+    session.emit("page_enter", page="p2", url="https://system.example/", title="站点首页", t=2_100)
+    session.emit("navigation", page="p2", url="https://system.example/home", t=2_200)
+    session.emit("navigation", page="p2", url="https://system.example/home", t=2_300)
+    session.emit("page_enter", page="p2", url="https://system.example/home", title="系统", t=2_400)
+    session.emit(
+        "click",
+        page="p2",
+        url="https://system.example/home",
+        el={"tag": "a", "role": "link", "text": "快捷方式", "attrs": {}},
+        t=1_500,
+    )
+    session.emit("checkpoint", page="p2", url="https://system.example/home", label="进入系统", t=2_500)
+    session.close()
+
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    compile(code, "x", "exec")
+    steps, _, _ = build_steps(report.read_events(session.dir), result["base_url"])
+    click_steps = [step for step in steps if step.kind == "click"]
+    assert len(click_steps) == 1
+    assert click_steps[0].fallback_url == "https://system.example/home"
+    assert "# 点击后页面会跳转；目标找不到时直接打开 https://system.example/home" in code
+    assert "page.goto('https://system.example/home'" in code
+
+
 def test_generate_script_deduplicates_echo_events(tmp_path: Path) -> None:
     session = RecordingSession(tmp_path / "s", port=9821)
     session.emit("session_start", port=9821, t=1_000)

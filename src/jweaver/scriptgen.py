@@ -126,35 +126,43 @@ def _spec_tuples(event: dict) -> list[tuple]:
 
 def _navigation_fallbacks(events: list[dict]) -> dict[int, str]:
     fallbacks: dict[int, str] = {}
-    last_urls: dict[str, str] = {}
-    for index, event in enumerate(events):
+    by_page: dict[str, list[dict]] = {}
+    for event in events:
         page = str(event.get("page") or "")
-        kind = event.get("type")
-        click_url = str(event.get("url") or "")
-        previous_url = last_urls.get(page, "")
-        if page and click_url and kind in _URL_EVENTS:
-            last_urls[page] = click_url
-        if kind not in ("click", "contextmenu"):
+        if page:
+            by_page.setdefault(page, []).append(event)
+    for event in events:
+        if event.get("type") not in ("click", "contextmenu"):
             continue
+        page = str(event.get("page") or "")
         click_t = event.get("t")
-        if not isinstance(click_t, int):
+        if not page or not isinstance(click_t, int):
             continue
-        if _is_page_url(click_url) and previous_url and click_url != previous_url:
-            fallbacks[int(event.get("seq", 0))] = click_url
-        for later in events[index + 1:]:
-            if later.get("type") in ("click", "contextmenu"):
-                break
-            if later.get("type") != "navigation" or str(later.get("page") or "") != page:
+        click_url = str(event.get("url") or "")
+        start_url = ""
+        start_t: int | None = None
+        last_nav_url = ""
+        last_nav_t: int | None = None
+        for other in by_page[page]:
+            other_t = other.get("t")
+            if not isinstance(other_t, int):
                 continue
-            nav_t = later.get("t")
-            if not isinstance(nav_t, int) or nav_t - click_t > 5_000:
-                break
-            if nav_t < click_t:
-                continue
-            url = str(later.get("url") or "")
-            if _is_page_url(url) and url != click_url:
-                fallbacks[int(event.get("seq", 0))] = url
-            break
+            if other_t < click_t and other.get("type") in _URL_EVENTS:
+                url = str(other.get("url") or "")
+                if url and (start_t is None or other_t >= start_t):
+                    start_url = url
+                    start_t = other_t
+            elif other.get("type") == "navigation" and click_t <= other_t <= click_t + 5_000:
+                if last_nav_t is None or other_t >= last_nav_t:
+                    last_nav_url = str(other.get("url") or "")
+                    last_nav_t = other_t
+        fallback = ""
+        if _is_page_url(last_nav_url) and last_nav_url != start_url:
+            fallback = last_nav_url
+        elif start_url and _is_page_url(click_url) and click_url != start_url:
+            fallback = click_url
+        if fallback:
+            fallbacks[int(event.get("seq", 0))] = fallback
     return fallbacks
 
 
