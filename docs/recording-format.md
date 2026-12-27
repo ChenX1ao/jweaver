@@ -34,6 +34,7 @@
 | `submit` | `action`、`method`、`trusted` | 表单提交 |
 | `paste` | `chars`、`trusted` | 粘贴（只记字符数） |
 | `scroll` | `x`、`y` | 滚动 |
+| `pointer_trace` | `phase`、`x`、`y`、`el`、`connected`、`under`、`selection`、`click` | 原始指针痕迹：每次按下、松开、取消各一条，用来查清楚按下为什么没录成点击。`phase` 是 `down` / `up` / `cancel`；`x`、`y` 是坐标；`el` 是被按元素的标签；`connected` 是松开时被按元素还在不在文档里；`under` 是松开时指针下元素的标签；`selection` 是松开时页面有没有选区；`click` 是随后有没有 `click`。生成脚本和时间线都忽略它 |
 | `popup` | `url` | `window.open` 打开新窗口 |
 | `dialog_open` | `dialogType`、`message` | 原生弹窗出现 |
 | `dialog_close` | `accepted`、`userInput` | 原生弹窗关闭；敏感输入会打码 |

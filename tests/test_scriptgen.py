@@ -382,6 +382,43 @@ def test_generate_script_keeps_hash_route_in_urls(tmp_path: Path) -> None:
     assert "START_URL = 'http://127.0.0.1:8000/'" in Path(result["script"]).read_text(encoding="utf-8")
 
 
+def test_pointer_trace_events_are_ignored_everywhere(tmp_path: Path) -> None:
+    from jweaver import report
+
+    url = "http://127.0.0.1:8000/"
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=url, title="实验页", t=1_100)
+    session.emit("pointer_trace", page="p1", url=url, phase="down", x=1, y=2, el="div", t=1_150)
+    session.emit("click", page="p1", url=url, el={"tag": "button", "role": "button", "text": "点我", "attrs": {}}, t=1_200)
+    session.emit(
+        "pointer_trace",
+        page="p1",
+        url=url,
+        phase="up",
+        x=1,
+        y=2,
+        el="div",
+        connected=True,
+        under="div",
+        selection=False,
+        click=True,
+        t=1_210,
+    )
+    session.close()
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert result["steps"] == 2 and result["skipped"] == {}
+    assert "pointer_trace" not in code and "未生成动作的事件" not in code
+    assert "# 步骤 2：点击「点我」" in code
+
+    report.write_reports(session.dir, {"port": 9821})
+    markdown = (session.dir / "timeline.md").read_text(encoding="utf-8")
+    html = (session.dir / "timeline.html").read_text(encoding="utf-8")
+    assert "pointer_trace" not in markdown and "pointer_trace" not in html
+    assert "| 点击 | 点我 | - |" in markdown
+
+
 def test_generate_script_deduplicates_echo_events(tmp_path: Path) -> None:
     session = RecordingSession(tmp_path / "s", port=9821)
     session.emit("session_start", port=9821, t=1_000)

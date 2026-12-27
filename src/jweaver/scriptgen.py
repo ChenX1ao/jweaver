@@ -12,7 +12,7 @@ from .echoes import find_echoes
 from .locators import Locator, click_specs, element_name, is_positional
 
 DEFAULT_OUTPUT_NAME = "generated_script.py"
-_SKIPPED_KINDS = {"session_start", "session_end", "page_enter", "page_leave"}
+_SKIPPED_KINDS = {"session_start", "session_end", "page_enter", "page_leave", "pointer_trace"}
 _ACTION_KINDS = {"click", "contextmenu", "input", "change", "enter", "escape", "submit", "paste", "popup", "scroll"}
 _URL_EVENTS = {"page_open", "page_enter", "navigation", "click", "contextmenu", "checkpoint"}
 _USER_EVENTS = {"click", "contextmenu", "checkpoint", "input", "change", "submit", "paste", "enter", "escape"}

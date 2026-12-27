@@ -212,7 +212,7 @@ def write_reports(session_dir: str | Path, meta: dict | None = None) -> dict:
     return manifest
 
 
-_HIDDEN = {"page_leave"}
+_HIDDEN = {"page_leave", "pointer_trace"}
 
 
 def _md(text: object) -> str:

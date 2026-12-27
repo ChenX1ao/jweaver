@@ -318,6 +318,9 @@ RECORDER_JS = r"""
   let press = null;
   const waiting = [];
 
+  function tagOf(el) {
+    return el && el.tagName ? String(el.tagName).toLowerCase() : '';
+  }
   function onPressDown(e) {
     if (!J.active) return;
     if (e.button !== 0 || e.isPrimary === false) return;
@@ -344,6 +347,7 @@ RECORDER_JS = r"""
         pointer: true,
       },
     };
+    report('pointer_trace', { phase: 'down', x: press.x, y: press.y, el: tagOf(target) });
   }
   function onPressMove(e) {
     if (!press || e.pointerId !== press.id) return;
@@ -353,18 +357,31 @@ RECORDER_JS = r"""
     if (!press || e.pointerId !== press.id) return;
     const current = press;
     press = null;
-    if (current.moved) return;
-    if (Math.hypot(e.clientX - current.x, e.clientY - current.y) > 10) return;
-    const wait = { el: current.el, x: current.x, y: current.y, clickSeen: false, data: current.data };
+    const moved = current.moved || Math.hypot(e.clientX - current.x, e.clientY - current.y) > 10;
+    const target = targetOf(e);
+    const wait = {
+      el: current.el, x: current.x, y: current.y, clickSeen: false, data: current.data,
+      trace: {
+        phase: 'up', x: e.clientX || 0, y: e.clientY || 0,
+        el: tagOf(current.el), connected: !!current.el.isConnected, under: tagOf(target), selection: hasSelection(),
+      },
+    };
     waiting.push(wait);
     later(() => {
       const index = waiting.indexOf(wait);
       if (index >= 0) waiting.splice(index, 1);
-      if (!wait.clickSeen) report('click', wait.data);
+      report('pointer_trace', Object.assign({ click: wait.clickSeen }, wait.trace));
+      if (!moved && !wait.clickSeen) report('click', wait.data);
     }, 0);
   }
-  function onPressCancel() {
+  function onPressCancel(e) {
+    if (!press) return;
+    const current = press;
     press = null;
+    report('pointer_trace', {
+      phase: 'cancel', x: current.x, y: current.y, el: tagOf(current.el),
+      connected: !!current.el.isConnected, under: tagOf(targetOf(e)), selection: hasSelection(), click: false,
+    });
   }
 
   function onPointer(e, type) {

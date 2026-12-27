@@ -254,7 +254,7 @@ pointer('pointermove', dragNode, 60, 60);
 pointer('pointerup', dragNode, 60, 60);
 
 const startNode = element('div', { 'data-testid': 'start-node' }, '起点');
-const endNode = element('div', { 'data-testid': 'end-node' }, '终点');
+const endNode = element('span', { 'data-testid': 'end-node' }, '终点');
 documentBody.append(startNode, endNode);
 pointer('pointerdown', startNode, 5, 5);
 pointer('pointerup', endNode, 5, 5);
@@ -278,12 +278,27 @@ setTimeout(() => {
   const selectNode = element('div', { 'data-testid': 'select-node' }, '拖选文字');
   documentBody.appendChild(selectNode);
   pointer('pointerdown', selectNode, 5, 5);
-  pointer('pointerup', selectNode, 5, 5);
   selectionText = '拖选的文字';
+  pointer('pointerup', selectNode, 5, 5);
   setTimeout(() => {
     selectionText = '';
     const selected = captured.slice(beforeSelect).filter((event) => event.type === 'click' && byTestId(event) === 'select-node');
     if (selected.length !== 1 || selected[0].pointer !== true) throw new Error('selection press was not recorded: ' + JSON.stringify(selected));
+
+    const beforeCancel = captured.length;
+    const cancelNode = element('span', { 'data-testid': 'cancel-node' }, '取消');
+    documentBody.appendChild(cancelNode);
+    pointer('pointerdown', cancelNode, 7, 7);
+    document.dispatch('pointercancel', {
+      target: cancelNode, composedPath: () => [cancelNode], button: 0, isPrimary: true, pointerId: 1,
+      clientX: 7, clientY: 7, isTrusted: true,
+    });
+    const cancelled = captured.slice(beforeCancel).filter((event) => event.type === 'pointer_trace');
+    if (cancelled.map((event) => event.phase).join(',') !== 'down,cancel') throw new Error('cancel trace missing: ' + JSON.stringify(cancelled));
+    const traces = captured.filter((event) => event.type === 'pointer_trace')
+      .map(({ phase, x, y, el, connected, under, selection, click }) => ({ phase, x, y, el, connected, under, selection, click }));
+    console.log('POINTER_TRACES ' + JSON.stringify(traces));
+    console.log('POINTER_CANCEL_OK');
     console.log('POINTER_EVENTS ' + JSON.stringify(captured.slice(beforePointer).filter((event) => event.type === 'click').map((event) => ({
       seq: event.n, type: event.type, pointer: event.pointer, el: event.el, button: event.button, clicks: event.clicks,
     }))));
