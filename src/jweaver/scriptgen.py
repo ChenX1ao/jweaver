@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -29,6 +30,8 @@ class Step:
     seq: int = 0
     t: int = 0
     fallback_url: str = ""
+    screenshot: str = ""
+    unclear: bool = False
 
 
 def _is_page_url(url: str) -> bool:
@@ -405,14 +408,18 @@ def build_steps(
             ], checkpoint=True))
             continue
         if kind in ("click", "contextmenu"):
-            fallback = fallbacks.get(int(event.get("seq", 0)), "") if _specs(event) else ""
+            specs = _specs(event)
+            unstable = is_positional(specs)
+            fallback = fallbacks.get(int(event.get("seq", 0)), "") if specs else ""
             add(Step(
                 kind,
                 _title(event),
                 page_id,
                 _click_lines(event, page_id, fallback),
-                unstable=is_positional(_specs(event)),
+                unstable=unstable,
                 fallback_url=fallback,
+                screenshot=str(event.get("screenshot") or ""),
+                unclear=unstable or _event_name(event) == "图标按钮",
             ))
             last_action_ms = event.get("t")
             continue
@@ -514,6 +521,107 @@ def _format_dialogs(dialogs: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _format_checkpoints(checkpoints: list[dict]) -> str:
+    if not checkpoints:
+        return "[]"
+    lines = ["["]
+    for entry in checkpoints:
+        lines.append("    {")
+        for key in ("label", "url", "title", "texts"):
+            value = entry.get(key, [] if key == "texts" else "")
+            lines.append(f"        {key!r}: {value!r},")
+        lines.append("    },")
+    lines.append("]")
+    return "\n".join(lines)
+
+
+_TEXT_MIN = 2
+_TEXT_MAX = 40
+_CHECKPOINT_TEXTS = 8
+_VOLATILE_TEXT = re.compile(r"\d")
+_WORD_TEXT = re.compile(r"[^\W\d_]", re.UNICODE)
+
+
+class _SnapshotTextParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.texts: list[str] = []
+        self._skip = 0
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag in ("script", "style"):
+            self._skip += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "style") and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._skip:
+            return
+        text = " ".join(data.split())
+        if (
+            _TEXT_MIN <= len(text) <= _TEXT_MAX
+            and not _VOLATILE_TEXT.search(text)
+            and _WORD_TEXT.search(text)
+            and text not in self.texts
+        ):
+            self.texts.append(text)
+
+
+def extract_snapshot_texts(html: str) -> list[str]:
+    parser = _SnapshotTextParser()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:
+        pass
+    return parser.texts
+
+
+def _snapshot_html(events: list[dict], index: int, session_dir: Path) -> str:
+    for event in reversed(events[:index]):
+        dom = str(event.get("dom") or "")
+        if not dom:
+            continue
+        try:
+            content = (session_dir / dom).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if content:
+            return content
+    return ""
+
+
+def checkpoint_key_texts(events: list[dict], session_dir: str | Path) -> list[dict]:
+    directory = Path(session_dir)
+    items: list[dict] = []
+    previous: set[str] = set()
+    for index, event in enumerate(events):
+        if event.get("type") != "checkpoint":
+            continue
+        html = _snapshot_html(events, index, directory)
+        texts = extract_snapshot_texts(html) if html else []
+        chosen = [text for text in texts if text not in previous][:_CHECKPOINT_TEXTS]
+        if len(chosen) < _CHECKPOINT_TEXTS:
+            chosen_set = set(chosen)
+            for text in texts:
+                if text in chosen_set:
+                    continue
+                chosen.append(text)
+                chosen_set.add(text)
+                if len(chosen) == _CHECKPOINT_TEXTS:
+                    break
+        items.append({
+            "label": str(event.get("label") or ""),
+            "url": str(event.get("url") or ""),
+            "title": str(event.get("title") or ""),
+            "texts": chosen,
+        })
+        previous = set(texts)
+    return items
+
+
 def _int(value: object) -> int:
     try:
         return int(value)
@@ -560,9 +668,10 @@ WAIT_MAX = {wait_max!r}
 ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts" / time.strftime("%Y%m%d_%H%M%S")
 SECRET_ENV = {secret_env!r}
 DIALOGS = {dialogs}
+CHECKPOINTS = {checkpoints}
 # =============================================================
 
-CHECKPOINTS = []
+CHECKPOINT_RUNS = []
 DIALOG_SEEN = []
 DIALOG_ERRORS = []
 DIALOG_PAGE = None
@@ -734,9 +843,9 @@ def checkpoint(page, label, expected_url="", expected_title=""):
     if expected_title and page.title() != expected_title:
         raise AssertionError(f"关键节点「{{label}}」标题不符：期望 {{expected_title!r}}，实际 {{page.title()!r}}")
     ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
-    path = ARTIFACTS_DIR / f"{{len(CHECKPOINTS) + 1:02d}}_{{safe_name(label)}}.png"
+    path = ARTIFACTS_DIR / f"{{len(CHECKPOINT_RUNS) + 1:02d}}_{{safe_name(label)}}.png"
     page.screenshot(path=str(path), full_page=True)
-    CHECKPOINTS.append({{"label": label, "screenshot": str(path), "url": actual_url}})
+    CHECKPOINT_RUNS.append({{"label": label, "screenshot": str(path), "url": actual_url}})
     print(f"[关键节点] {{label}} → {{path}}")
     return str(path)
 
@@ -750,8 +859,10 @@ def connect(pw):
     return browser, browser.new_context(), True
 
 
-def run_step(number, title, func, pages, context):
+def run_step(number, title, func, pages, context, screenshot=""):
     print(f"[步骤 {{number}}] {{title}}")
+    if screenshot:
+        print(f"录制截图：{{screenshot}}")
     try:
         func(pages, context)
     except Exception as exc:
@@ -782,9 +893,9 @@ def main() -> int:
         browser, context, own = connect(pw)
         pages = {{}}
         try:
-            for number, title, func in STEPS:
-                run_step(number, title, func, pages, context)
-            print(f"完成：{{len(STEPS)}} 步，{{len(CHECKPOINTS)}} 个关键节点；证据在 {{ARTIFACTS_DIR}}")
+            for number, title, func, screenshot in STEPS:
+                run_step(number, title, func, pages, context, screenshot)
+            print(f"完成：{{len(STEPS)}} 步，{{len(CHECKPOINT_RUNS)}} 个关键节点；证据在 {{ARTIFACTS_DIR}}")
             return 0
         finally:
             if own:
@@ -810,6 +921,7 @@ def render_script(
     secret_env: dict[str, str],
     skipped: dict[str, int],
     dialogs: list[dict],
+    checkpoints: list[dict] | None = None,
 ) -> str:
     generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
     header = _HEADER.format(
@@ -824,20 +936,24 @@ def render_script(
         headless=headless,
         secret_env=secret_env,
         dialogs=_format_dialogs(dialogs),
+        checkpoints=_format_checkpoints(checkpoints or []),
     )
     functions: list[str] = []
     step_list: list[str] = []
     for index, step in enumerate(steps, 1):
         function_name = f"step_{index:02d}"
         comment = f"    # 步骤 {index}：{step.title}  (seq={step.seq}, {report.fmt_clock(step.t)})"
+        screenshot = step.screenshot if step.unclear else ""
         functions.append(f"def {function_name}(pages, context):")
+        if screenshot:
+            functions.append(f"    # 录制截图：{screenshot}")
         functions.append(comment)
         if step.fallback_url:
             functions.append(f"    # 点击后页面会跳转；目标找不到时直接打开 {step.fallback_url}")
         functions.extend(step.lines or ["    pass"])
         functions.append("")
         functions.append("")
-        step_list.append(f"    ({index}, {step.title!r}, {function_name}),")
+        step_list.append(f"    ({index}, {step.title!r}, {function_name}, {screenshot!r}),")
     skipped_note = ""
     if skipped:
         skipped_note = (
@@ -880,6 +996,12 @@ def generate_script(
     steps, skipped, secret_env = build_steps(events, base_url, start_url)
     dialogs, dialog_env = build_dialog_plan(events, set(secret_env.values()))
     secret_env.update(dialog_env)
+    checkpoints = checkpoint_key_texts(events, directory)
+    unclear_steps = {
+        index: step.screenshot
+        for index, step in enumerate(steps, 1)
+        if step.unclear and step.screenshot
+    }
     script_path = Path(output).expanduser() if output else directory / DEFAULT_OUTPUT_NAME
     if script_path.is_dir():
         script_path = script_path / DEFAULT_OUTPUT_NAME
@@ -897,6 +1019,7 @@ def generate_script(
         secret_env=secret_env,
         dialogs=dialogs,
         skipped=skipped,
+        checkpoints=checkpoints,
     )
     compile(code, str(script_path), "exec")
     script_path.write_text(code, encoding="utf-8")
@@ -910,8 +1033,16 @@ def generate_script(
         "steps": len(steps),
         "checkpoints": sum(1 for step in steps if step.checkpoint),
         "unstable_steps": [index for index, step in enumerate(steps, 1) if step.unstable],
+        "unclear_steps": unclear_steps,
         "skipped": skipped,
     }
 
 
-__all__ = ["Step", "build_steps", "generate_script", "render_script"]
+__all__ = [
+    "Step",
+    "build_steps",
+    "checkpoint_key_texts",
+    "extract_snapshot_texts",
+    "generate_script",
+    "render_script",
+]

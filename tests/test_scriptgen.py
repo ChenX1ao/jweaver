@@ -1,6 +1,8 @@
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from functools import partial
@@ -107,6 +109,7 @@ def test_generate_script_builds_a_runnable_script(tmp_path: Path) -> None:
     assert "('testid', 'submit', 'data-testid')" in code
     assert "SECRET_ENV = {'密码': 'JWEAVER_INPUT_1'}" in code
     assert "checkpoint(page, '填写完成'" in code
+    assert "CHECKPOINTS = [" in code and "'texts': []" in code
     assert "wait_for_selector(page, [" in code
     assert "human_wait(page)" in code
 
@@ -835,6 +838,8 @@ def test_generate_script_names_icon_buttons_and_marks_positional_steps(tmp_path:
     assert "('data', 'delete-row', 'data-action')" in code
     assert code.count("# ⚠ 定位不稳：只靠临时浮层或页面位置定位") == 2
     assert result["unstable_steps"] == [4, 5]
+    assert result["unclear_steps"] == {}
+    assert "# 录制截图：" not in code
     compile(code, "generated", "exec")
 
 
@@ -1131,3 +1136,185 @@ def test_generated_script_checkpoint_waits_for_title_and_network(headless_chrome
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_generate_script_links_unclear_steps_to_recording_screenshots(tmp_path: Path) -> None:
+    session = _icon_session(tmp_path / "s")
+    session.write_evidence(5, screenshot="screenshots/step_0005_click.png")
+    session.write_evidence(6, screenshot="screenshots/step_0006_click.png")
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert result["unclear_steps"] == {
+        4: "screenshots/step_0005_click.png",
+        5: "screenshots/step_0006_click.png",
+    }
+    step_2 = code[code.index("def step_02"):code.index("def step_03")]
+    step_4 = code[code.index("def step_04"):code.index("def step_05")]
+    step_5 = code[code.index("def step_05"):code.index("STEPS = [")]
+    assert "录制截图" not in step_2
+    assert "# 录制截图：screenshots/step_0005_click.png" in step_4
+    assert "# 录制截图：screenshots/step_0006_click.png" in step_5
+    assert "(4, '点击「图标按钮」', step_04, 'screenshots/step_0005_click.png')" in code
+    assert "(5, '点击「图标按钮」', step_05, 'screenshots/step_0006_click.png')" in code
+    compile(code, "generated", "exec")
+
+
+def test_snapshot_texts_skip_dates_numbers_and_duplicates() -> None:
+    from jweaver.scriptgen import extract_snapshot_texts
+
+    html = """
+    <html><head><title>预检页</title></head><body>
+      <h1>订单已提交</h1>
+      <p>2024-01-02 12:30</p>
+      <p>42</p>
+      <p>3 个订单</p>
+      <p>客户名称</p>
+      <p>订单已提交</p>
+      <script>var x = "脚本内容";</script>
+      <style>.a { color: red }</style>
+      <input value="敏感值">
+    </body></html>
+    """
+    assert extract_snapshot_texts(html) == ["预检页", "订单已提交", "客户名称"]
+
+
+def test_checkpoint_key_texts_prefer_new_texts_fill_and_cap_at_eight(tmp_path: Path) -> None:
+    from jweaver.scriptgen import checkpoint_key_texts
+
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url="https://x.test/", title="订单页", t=1_100)
+    first = session.emit("click", page="p1", url="https://x.test/", el={"tag": "button", "text": "提交"}, t=1_200)
+    _, dom = session.step_paths(first["seq"], "click")
+    old_texts = [f"旧{chr(ord('A') + i)}" for i in range(10)]
+    dom.write_text("<html><body>" + "".join(f"<p>{text}</p>" for text in old_texts) + "</body></html>", encoding="utf-8")
+    session.write_evidence(first["seq"], dom=f"dom/{dom.name}")
+    session.emit("checkpoint", page="p1", url="https://x.test/", title="订单页", label="第一个", t=1_300)
+    second = session.emit("input", page="p1", url="https://x.test/", el={"tag": "input", "text": "输入"}, t=1_400)
+    _, dom = session.step_paths(second["seq"], "input")
+    dom.write_text(
+        f"<html><body><p>{old_texts[1]}</p><p>新增一</p><p>新增二</p><p>2024-01-01</p><p>7</p></body></html>",
+        encoding="utf-8",
+    )
+    session.write_evidence(second["seq"], dom=f"dom/{dom.name}")
+    session.emit("checkpoint", page="p1", url="https://x.test/", title="订单页", label="第二个", t=1_500)
+    session.close()
+
+    items = checkpoint_key_texts(report.read_events(session.dir), session.dir)
+    assert [item["label"] for item in items] == ["第一个", "第二个"]
+    assert items[0]["texts"] == old_texts[:8]
+    assert items[1]["texts"] == ["新增一", "新增二", old_texts[1]]
+    assert items[0]["url"] == "https://x.test/" and items[0]["title"] == "订单页"
+
+
+def test_checkpoint_key_texts_are_empty_without_snapshots(tmp_path: Path) -> None:
+    from jweaver.scriptgen import checkpoint_key_texts
+
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("checkpoint", page="p1", url="https://x.test/", title="页", label="节点", t=1_100)
+    session.close()
+    assert checkpoint_key_texts(report.read_events(session.dir), session.dir) == [
+        {"label": "节点", "url": "https://x.test/", "title": "页", "texts": []}
+    ]
+
+
+def test_generate_script_writes_checkpoint_key_texts(tmp_path: Path) -> None:
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url="https://x.test/", title="订单页", t=1_100)
+    click = session.emit("click", page="p1", url="https://x.test/", el={"tag": "button", "text": "提交"}, t=1_200)
+    _, dom = session.step_paths(click["seq"], "click")
+    dom.write_text(
+        "<html><body><h1>订单已提交</h1><p>共 3 单</p><p>客户名称</p></body></html>",
+        encoding="utf-8",
+    )
+    session.write_evidence(click["seq"], dom=f"dom/{dom.name}")
+    session.emit("checkpoint", page="p1", url="https://x.test/", title="订单页", label="提交完成", t=1_300)
+    session.close()
+
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert "CHECKPOINTS = [" in code
+    assert "'label': '提交完成'" in code
+    assert "'texts': ['订单已提交', '客户名称']" in code
+    assert "CHECKPOINT_RUNS = []" in code
+    compile(code, "generated", "exec")
+
+
+def test_highlight_js_draws_a_fixed_red_box_in_headless_chrome(headless_chrome) -> None:
+    from jweaver.daemon import _CLEAR_HIGHLIGHT_JS, _HIGHLIGHT_JS
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{headless_chrome.port}")
+        context = browser.contexts[0]
+        page = context.pages[0] if context.pages else context.new_page()
+        page.set_content("<body><button style='position:absolute;left:100px;top:80px;width:6px;height:6px'></button></body>")
+        page.evaluate(_HIGHLIGHT_JS, {"x": 95, "y": 75, "width": 16, "height": 16})
+        box = page.locator("#__jweaver_highlight")
+        assert box.count() == 1
+        style = box.evaluate(
+            "el => { const s = getComputedStyle(el);"
+            " return [s.position, s.left, s.top, s.width, s.height, s.borderTopWidth, s.borderTopColor]; }"
+        )
+        assert style == ["fixed", "95px", "75px", "16px", "16px", "2px", "rgb(255, 45, 45)"]
+        page.evaluate(_CLEAR_HIGHLIGHT_JS)
+        assert box.count() == 0
+
+
+def test_headless_recording_links_unclear_step_and_checkpoint_texts(headless_chrome, tmp_path: Path) -> None:
+    from jweaver import recorder
+    from jweaver.config import Config
+
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "index.html").write_text(
+        '<meta charset="utf-8"><title>预检页</title>'
+        "<h1>关键文字预检</h1><p>第一段关键文字</p>"
+        '<button id="icon-btn" style="width:40px;height:40px">'
+        '<svg width="16" height="16"><rect width="16" height="16"></rect></svg></button>'
+        '<input id="name" placeholder="姓名"><div>第二段关键文字</div>',
+        encoding="utf-8",
+    )
+    server = _serve(site)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    home = Path(tempfile.mkdtemp(prefix="jweaver-precheck-"))
+    cfg = Config(home=home, port=headless_chrome.port, user_data_dir=headless_chrome.profile)
+    started = recorder.start(cfg, name="precheck")
+    assert started["started"] is True
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{headless_chrome.port}")
+            context = browser.contexts[0]
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(url)
+            page.wait_for_selector("#__jweaver_ui button")
+            page.click("#icon-btn")
+            page.fill("#name", "小明")
+            page.wait_for_timeout(800)
+            page.locator("#__jweaver_ui button").click()
+            page.wait_for_timeout(800)
+        stopped = recorder.stop(cfg)
+        session_dir = Path(stopped["session_dir"])
+        result = generate_script(
+            session_dir,
+            cdp_endpoint=f"http://127.0.0.1:{headless_chrome.port}",
+            wait_min=0.01,
+            wait_max=0.02,
+        )
+        code = Path(result["script"]).read_text(encoding="utf-8")
+        assert result["unclear_steps"], code
+        assert "# 录制截图：screenshots/step_" in code
+        assert "CHECKPOINTS = [" in code
+        assert "关键文字预检" in code and "'texts': [" in code
+        assert (session_dir / "screenshots").is_dir()
+        compile(code, "generated", "exec")
+    finally:
+        if recorder.active(cfg) is not None:
+            recorder.stop(cfg)
+        server.shutdown()
+        server.server_close()
+        shutil.rmtree(home, ignore_errors=True)
