@@ -125,14 +125,10 @@ def _title(event: dict) -> str:
     return kind
 
 
-def _specs(event: dict) -> list[Locator]:
-    return click_specs(event)
-
-
 def _spec_tuples(event: dict) -> list[tuple]:
     return [
         (candidate.kind, candidate.value, candidate.name)
-        for candidate in _specs(event)
+        for candidate in click_specs(event)
     ]
 
 
@@ -233,7 +229,7 @@ def _wait_lines(specs: list[tuple], indent: str) -> list[str]:
 
 def _click_lines(event: dict, page_id: str, fallback_url: str = "") -> list[str]:
     lines = [_page_line(page_id)]
-    if is_positional(_specs(event)):
+    if is_positional(click_specs(event)):
         lines.append("    # ⚠ 定位不稳：只靠临时浮层或页面位置定位，浮层消失或页面结构一变就找不到，建议换成稳定定位")
     specs = _spec_tuples(event)
     if specs:
@@ -273,10 +269,7 @@ def _input_lines(event: dict, page_id: str) -> list[str]:
     specs = _spec_tuples(event)
     if not specs:
         return []
-    lines.append("    target = wait_for_selector(page, [")
-    for spec in specs:
-        lines.append(f"        {spec!r},")
-    lines.append("    ])")
+    lines += _wait_lines(specs, "    ")
     lines.append("    human_wait(page)")
     if event.get("masked"):
         label = _event_name(event)
@@ -291,10 +284,7 @@ def _change_lines(event: dict, page_id: str) -> list[str]:
     specs = _spec_tuples(event)
     if not specs:
         return []
-    lines.append("    target = wait_for_selector(page, [")
-    for spec in specs:
-        lines.append(f"        {spec!r},")
-    lines.append("    ])")
+    lines += _wait_lines(specs, "    ")
     lines.append("    human_wait(page)")
     if event.get("checked") is not None:
         lines.append(f"    target.set_checked({bool(event.get('checked'))!r})")
@@ -311,16 +301,40 @@ def _key_lines(event: dict, page_id: str, key: str) -> list[str]:
     lines = [_page_line(page_id)]
     specs = _spec_tuples(event)
     if specs:
-        lines.append("    target = wait_for_selector(page, [")
-        for spec in specs:
-            lines.append(f"        {spec!r},")
-        lines.append("    ])")
+        lines += _wait_lines(specs, "    ")
         lines.append("    human_wait(page)")
         lines.append(f"    target.press({key!r})")
     else:
         lines.append(f"    page.keyboard.press({key!r})")
         lines.append("    human_wait(page)")
     return lines
+
+
+def _action_lines(kind: str, event: dict, page_id: str) -> list[str]:
+    if kind == "input":
+        return _input_lines(event, page_id)
+    if kind == "change":
+        return _change_lines(event, page_id)
+    if kind in ("enter", "escape"):
+        return _key_lines(event, page_id, "Enter" if kind == "enter" else "Escape")
+    if kind == "scroll":
+        x, y = _int(event.get("x", 0)), _int(event.get("y", 0))
+        return [
+            _page_line(page_id),
+            f"    page.evaluate({'window.scrollTo(%d, %d)' % (x, y)!r})",
+            "    human_wait(page)",
+        ]
+    return []
+
+
+def _unique_name(prefix: str, used: set[str]) -> str:
+    name = prefix
+    suffix = 2
+    while name in used:
+        name = f"{prefix}_{suffix}"
+        suffix += 1
+    used.add(name)
+    return name
 
 
 def build_steps(
@@ -348,13 +362,7 @@ def build_steps(
             base = re.sub(r"[^0-9A-Za-z]+", "_", label).strip("_").upper()
             if not base:
                 base = str(len(used_env) + 1)
-            env = f"JWEAVER_INPUT_{base}"
-            suffix = 2
-            while env in used_env:
-                env = f"JWEAVER_INPUT_{base}_{suffix}"
-                suffix += 1
-            used_env.add(env)
-            secret_env[label] = env
+            secret_env[label] = _unique_name(f"JWEAVER_INPUT_{base}", used_env)
 
     current_event: dict = {}
 
@@ -409,7 +417,7 @@ def build_steps(
             ], checkpoint=True, screenshot=str(event.get("screenshot") or "")))
             continue
         if kind in ("click", "contextmenu"):
-            specs = _specs(event)
+            specs = click_specs(event)
             unstable = is_positional(specs)
             fallback = fallbacks.get(int(event.get("seq", 0)), "") if specs else ""
             add(Step(
@@ -424,29 +432,8 @@ def build_steps(
             ))
             last_action_ms = event.get("t")
             continue
-        if kind == "input":
-            add(Step("input", _title(event), page_id, _input_lines(event, page_id)))
-            last_action_ms = event.get("t")
-            continue
-        if kind == "change":
-            add(Step("change", _title(event), page_id, _change_lines(event, page_id)))
-            last_action_ms = event.get("t")
-            continue
-        if kind == "enter":
-            add(Step("enter", _title(event), page_id, _key_lines(event, page_id, "Enter")))
-            last_action_ms = event.get("t")
-            continue
-        if kind == "escape":
-            add(Step("escape", _title(event), page_id, _key_lines(event, page_id, "Escape")))
-            last_action_ms = event.get("t")
-            continue
-        if kind == "scroll":
-            x, y = _int(event.get("x", 0)), _int(event.get("y", 0))
-            add(Step("scroll", _title(event), page_id, [
-                _page_line(page_id),
-                f"    page.evaluate({'window.scrollTo(%d, %d)' % (x, y)!r})",
-                "    human_wait(page)",
-            ]))
+        if kind in ("input", "change", "enter", "escape", "scroll"):
+            add(Step(kind, _title(event), page_id, _action_lines(kind, event, page_id)))
             last_action_ms = event.get("t")
             continue
         if kind == "navigation":
@@ -496,41 +483,23 @@ def build_dialog_plan(
         }
         if entry["input"] == "******":
             label = f"弹窗 {len(plan) + 1}"
-            env = f"JWEAVER_INPUT_DIALOG_{len(plan) + 1}"
-            suffix = 2
-            while env in taken:
-                env = f"JWEAVER_INPUT_DIALOG_{len(plan) + 1}_{suffix}"
-                suffix += 1
-            taken.add(env)
-            secret_env[label] = env
+            secret_env[label] = _unique_name(
+                f"JWEAVER_INPUT_DIALOG_{len(plan) + 1}", taken
+            )
             entry["input"] = ""
             entry["input_label"] = label
         plan.append(entry)
     return plan, secret_env
 
 
-def _format_dialogs(dialogs: list[dict]) -> str:
-    if not dialogs:
+def _format_table(items: list[dict], keys: tuple[str, ...]) -> str:
+    if not items:
         return "[]"
     lines = ["["]
-    for entry in dialogs:
+    for entry in items:
         lines.append("    {")
-        for key in ("type", "message", "accept", "input", "input_label"):
-            lines.append(f"        {key!r}: {entry.get(key, '')!r},")
-        lines.append("    },")
-    lines.append("]")
-    return "\n".join(lines)
-
-
-def _format_checkpoints(checkpoints: list[dict]) -> str:
-    if not checkpoints:
-        return "[]"
-    lines = ["["]
-    for entry in checkpoints:
-        lines.append("    {")
-        for key in ("label", "url", "title", "texts"):
-            value = entry.get(key, [] if key == "texts" else "")
-            lines.append(f"        {key!r}: {value!r},")
+        for key in keys:
+            lines.append(f"        {key!r}: {entry.get(key, [] if key == 'texts' else '')!r},")
         lines.append("    },")
     lines.append("]")
     return "\n".join(lines)
@@ -953,8 +922,10 @@ def render_script(
         wait_max=wait_max,
         headless=headless,
         secret_env=secret_env,
-        dialogs=_format_dialogs(dialogs),
-        checkpoints=_format_checkpoints(checkpoints or []),
+        dialogs=_format_table(
+            dialogs, ("type", "message", "accept", "input", "input_label")
+        ),
+        checkpoints=_format_table(checkpoints or [], ("label", "url", "title", "texts")),
     )
     functions: list[str] = []
     step_list: list[str] = []
