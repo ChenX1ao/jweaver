@@ -295,3 +295,31 @@ def suggest_locators(event: dict) -> list[str]:
         if text not in out:
             out.append(text)
     return out[:5]
+
+
+def make_locator(page, spec):
+    kind, value, name = spec
+    if kind == "role":
+        return page.get_by_role(value, name=name, exact=True)
+    if kind == "label":
+        return page.get_by_label(value, exact=True)
+    if kind == "placeholder":
+        return page.get_by_placeholder(value, exact=True)
+    if kind == "title":
+        return page.get_by_title(value, exact=True)
+    if kind == "testid":
+        if name == "data-testid":
+            return page.get_by_test_id(value)
+        return page.locator(f"[{name}={json.dumps(value)}]")
+    if kind == "data":
+        return page.locator(f"[{name}={json.dumps(value)}]")
+    if kind == "text":
+        return page.get_by_text(value, exact=True)
+    if kind == "css":
+        return page.locator(value)
+    if kind == "item":
+        row = page.locator(value["row"]).filter(has_text=value["text"])
+        return make_locator(row, value["target"])
+    if kind == "xpath":
+        return page.locator("xpath=" + value)
+    raise ValueError(f"未知定位方式：{kind}")

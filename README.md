@@ -265,6 +265,8 @@ uv run jw skills install --agent all
 - `jweaver`：怎么接管日常 Chrome、怎么处理弹窗和新标签页、哪些操作不能替用户做。
 - `jweaver-record`：录制 → 解读证据链 → 生成脚本初稿 → 自动重放验证 → 按报告修脚本或带截图问用户 → 写业务描述的完整流程；重放通过后把业务描述写进 `DESCRIPTIONS`，并先请用户确认。
 
+接手的 AI 需要能看图（录制截图是判断步骤的依据），也需要执行 `jw` 命令的权限。改定位前先用 `jw probe <定位>` 在当前页面上验证新定位找得到、没被挡住，再改脚本、再跑 `jw replay`。
+
 ## Roadmap
 
 - [ ] Windows 支持（目前 `platform.py` 只实现 macOS，启动器已留出薄平台层）。

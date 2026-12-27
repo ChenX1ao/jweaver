@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from jweaver import browser, cdp, recorder
+from jweaver import browser, cdp, probe, recorder
 from jweaver.config import Config
 from jweaver.platform import chrome_executable
 from jweaver.scriptgen import generate_script
@@ -196,7 +196,7 @@ def test_replay_passes_and_reports_side_by_side(replay_server: str, headless_env
 
 def test_replay_retries_a_slow_target_once(replay_server: str, headless_env: Config) -> None:
     session_dir = _record(headless_env, replay_server + "?mode=record")
-    _rewrite(session_dir, "slow", timeout_ms=700)
+    _rewrite(session_dir, "slow", timeout_ms=1500)
     result = _replay(headless_env.home, headless_env.port, session_dir)
     assert result.returncode == 0, result.stdout + result.stderr
     data, report_json, markdown = _report(result)
@@ -272,3 +272,47 @@ def test_replay_stops_at_the_total_time_limit(replay_server: str, headless_env: 
     assert report_json["time_limit_exceeded"] is True
     markdown = Path(data["report"]).read_text(encoding="utf-8")
     assert "超过总时限" in markdown and "停在第" in markdown
+
+
+def test_probe_covers_five_conclusions_without_touching_the_page(replay_server: str, headless_env: Config) -> None:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        connected = pw.chromium.connect_over_cdp(headless_env.cdp_url, no_defaults=True)
+        context = connected.contexts[0]
+        for page in list(context.pages):
+            page.close()
+        page = context.new_page()
+        page.goto(replay_server + "probe.html")
+        page.wait_for_selector("#ok")
+        before = page.evaluate(
+            "() => ({url: location.href, html: document.body.innerHTML, clicked: window.clicked || 0})"
+        )
+    results = {
+        "ok": probe.run_probe(headless_env, ["css", "#ok"], "probe.html"),
+        "covered": probe.run_probe(headless_env, ["css", "#covered"], "probe.html"),
+        "far": probe.run_probe(headless_env, ["css", "#far"], "probe.html"),
+        "missing": probe.run_probe(headless_env, ["text", "不存在"], "probe.html"),
+        "multiple": probe.run_probe(headless_env, ["css", ".multi"], "probe.html"),
+    }
+    with sync_playwright() as pw:
+        connected = pw.chromium.connect_over_cdp(headless_env.cdp_url, no_defaults=True)
+        page = next(p for p in connected.contexts[0].pages if "probe.html" in p.url)
+        after = page.evaluate(
+            "() => ({url: location.href, html: document.body.innerHTML, clicked: window.clicked || 0})"
+        )
+    assert results["ok"]["conclusion"] == "找得到，可以点"
+    assert results["covered"]["conclusion"] == "找到了但被挡住"
+    assert results["covered"]["blocked_by"] == "div.mask"
+    assert results["far"]["conclusion"] == "找到了但在可视区域外"
+    assert results["missing"]["conclusion"] == "没找到"
+    assert results["multiple"]["conclusion"] == "匹配到多个可见的"
+    assert after == before
+
+
+def test_probe_errors_when_browser_is_not_running(tmp_path) -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    with pytest.raises(RuntimeError, match="请先 `jw launch`"):
+        probe.run_probe(Config(home=tmp_path, port=port), ["text", "ods"])

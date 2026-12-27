@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -9,7 +10,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from . import report
 from .echoes import find_echoes
-from .locators import click_specs, element_name, is_positional
+from .locators import click_specs, element_name, is_positional, make_locator
 from .visible_text import is_key_text
 
 DEFAULT_OUTPUT_NAME = "generated_script.py"
@@ -742,32 +743,7 @@ def ensure_page(pages, context, page_id, url=""):
     return page
 
 
-def make_locator(page, spec):
-    kind, value, name = spec
-    if kind == "role":
-        return page.get_by_role(value, name=name, exact=True)
-    if kind == "label":
-        return page.get_by_label(value, exact=True)
-    if kind == "placeholder":
-        return page.get_by_placeholder(value, exact=True)
-    if kind == "title":
-        return page.get_by_title(value, exact=True)
-    if kind == "testid":
-        if name == "data-testid":
-            return page.get_by_test_id(value)
-        return page.locator(f"[{{name}}={{json.dumps(value)}}]")
-    if kind == "data":
-        return page.locator(f"[{{name}}={{json.dumps(value)}}]")
-    if kind == "text":
-        return page.get_by_text(value, exact=True)
-    if kind == "css":
-        return page.locator(value)
-    if kind == "item":
-        row = page.locator(value["row"]).filter(has_text=value["text"])
-        return make_locator(row, value["target"])
-    if kind == "xpath":
-        return page.locator("xpath=" + value)
-    raise ValueError(f"未知定位方式：{{kind}}")
+{make_locator_source}
 
 
 def wait_for_selector(page, specs):
@@ -920,6 +896,7 @@ def render_script(
             dialogs, ("type", "message", "accept", "input", "input_label")
         ),
         checkpoints=_format_table(checkpoints or [], ("label", "url", "title", "texts")),
+        make_locator_source=inspect.getsource(make_locator).rstrip("\n"),
     )
     functions: list[str] = []
     step_list: list[str] = []

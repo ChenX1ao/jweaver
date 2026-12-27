@@ -39,6 +39,7 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
 | `jw record start/status/checkpoint/stop` | 录制（详见 `jweaver-record`） |
 | `jw generate <session_dir>` | 把录制生成可独立运行的 Playwright 脚本；`unstable_steps` 是定位不稳、要先换成稳定定位的步骤 |
 | `jw replay <session_dir>` | 重放录制：重启 9821 上的浏览器，按关键节点核对；报告在 `<session_dir>/replay/<时间>/`，退出码 0 表示全部通过 |
+| `jw probe <定位>` | 在当前浏览器里检查一个定位：匹配数、可见数、位置、是否被挡住；只看不点 |
 | `jw skills install --agent all` | 安装内置技能 |
 | `jw config` | 查看生效的配置 |
 

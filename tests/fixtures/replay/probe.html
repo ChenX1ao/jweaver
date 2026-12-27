@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>probe 测试页</title>
+<style>
+  body { margin: 0; }
+  #ok { margin: 20px; }
+  .stack { position: relative; width: 200px; height: 40px; margin: 20px; }
+  #covered, #mask { position: absolute; inset: 0; }
+  #mask { background: rgba(0, 0, 0, 0.01); }
+  #far { position: absolute; top: 5000px; left: 0; }
+</style>
+<button id="ok" onclick="window.clicked = (window.clicked || 0) + 1">可以点</button>
+<div class="stack">
+  <div id="covered">被盖住</div>
+  <div id="mask" class="mask"></div>
+</div>
+<span class="multi">重复</span><span class="multi">重复</span>
+<div id="far">在可视区域外</div>

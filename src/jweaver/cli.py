@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 
-from . import __version__, autoreplay, browser, recorder
+from . import __version__, autoreplay, browser, probe, recorder
 from .config import load_config
 from .control import ControlError
 from .platform import PlatformError
@@ -56,6 +56,13 @@ def _parser() -> argparse.ArgumentParser:
         help="覆盖重放总时限（分钟）；默认为录制时长的 5 倍，录制不足 1 分钟按 1 分钟计",
     )
 
+    probe_parser = sub.add_parser("probe", help="检查当前浏览器里的一个定位（只看不点）")
+    probe_parser.add_argument(
+        "spec", nargs="+",
+        help="定位方式：text ods、css '.x'、xpath '//div'、role radio 'Development Mode'、title/label/placeholder 值",
+    )
+    probe_parser.add_argument("--page", help="标签页：网址片段，或 p2 表示第 2 个标签页")
+
     skills = sub.add_parser("skills", help="管理内置的 AI 技能")
     skills_sub = skills.add_subparsers(dest="skills_command", required=True)
     install = skills_sub.add_parser("install", help="把内置技能装到 AI agent 的技能目录")
@@ -93,6 +100,8 @@ def _dispatch(args: argparse.Namespace, cfg):
         return autoreplay.replay_session(
             args.session_dir, cfg, no_restart=args.no_restart, time_limit=args.time_limit,
         )
+    if cmd == "probe":
+        return probe.run_probe(cfg, args.spec, args.page or "")
     if cmd == "skills":
         return install_skills(agents=args.agent)
     if cmd == "config":
