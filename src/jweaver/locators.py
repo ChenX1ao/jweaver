@@ -13,6 +13,7 @@ _NAMED_ROLES = {"button", "link", "heading", "option", "menuitem", "tab", "check
 _TEST_ID_ATTRS = ("data-testid", "data-test-id", "data-test")
 _SKIP_DATA_ATTRS = set(_TEST_ID_ATTRS) | {"data-reactid", "data-reactroot"}
 _STABLE_KINDS = {"role", "label", "placeholder", "title", "testid", "data", "item"}
+_OVERLAY_CLASS = re.compile(r"tooltip|popover|popconfirm|dropdown|modal|drawer|message|notification|overlay", re.IGNORECASE)
 _ICON_PREFIX = re.compile(r"^(?:icon|ic|i|sprite)[-_]", re.IGNORECASE)
 _SVG_TAGS = {
     "svg", "g", "use", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "tspan",
@@ -40,7 +41,7 @@ def stable_css(selector: str) -> bool:
     if "[" in selector:
         return True
     classes = re.findall(r"\.([\w-]+)", selector)
-    return bool(classes) and all(is_stable_class(name) for name in classes)
+    return bool(classes) and all(is_stable_class(name) and not _OVERLAY_CLASS.search(name) for name in classes)
 
 
 def is_stable(candidate: Locator) -> bool:

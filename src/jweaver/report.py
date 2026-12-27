@@ -12,7 +12,7 @@ EVENTS_FILE = "events.jsonl"
 MANIFEST_FILE = "manifest.json"
 SCHEMA_VERSION = 2
 _ELLIPSIS = "..."
-UNSTABLE_NOTE = "定位不稳，按页面位置查找"
+UNSTABLE_NOTE = "定位不稳，靠临时浮层或页面位置查找"
 
 _FORM_ROLES = {"textbox", "searchbox", "combobox", "listbox", "checkbox", "radio", "slider", "spinbutton"}
 _ROLE_NAMES = {
@@ -304,7 +304,7 @@ def render_markdown(manifest: dict, events: list[dict]) -> str:
         lines += [
             "备注里标了「同一次输入/点击/选择」的事件，是浏览器随同一次用户操作自动触发的；"
             "原始事件、截图和 DOM 都保留，生成脚本时跳过。"
-            f"标了「{UNSTABLE_NOTE}」的点击只能按页面位置查找，页面结构一变就失效，"
+            f"标了「{UNSTABLE_NOTE}」的点击只能靠临时浮层（tooltip、弹层等）或页面位置查找，浮层消失或页面结构一变就失效，"
             "`jw generate` 会把它们列在 `unstable_steps` 里。",
             "",
         ]
@@ -381,7 +381,7 @@ def render_html(manifest: dict, events: list[dict]) -> str:
         out.append(
             "<p class=\"note\">备注里标了「同一次输入/点击/选择」的事件，是浏览器随同一次用户操作自动触发的；"
             "原始事件、截图和 DOM 都保留，生成脚本时跳过。"
-            f"标了「{UNSTABLE_NOTE}」的点击只能按页面位置查找，页面结构一变就失效，"
+            f"标了「{UNSTABLE_NOTE}」的点击只能靠临时浮层（tooltip、弹层等）或页面位置查找，浮层消失或页面结构一变就失效，"
             "<code>jw generate</code> 会把它们列在 <code>unstable_steps</code> 里。</p>"
         )
     header = "<th>#</th><th>时间</th><th>标签页</th><th>操作</th><th>详情</th>"

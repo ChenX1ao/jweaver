@@ -487,8 +487,8 @@ def test_icon_buttons_and_label_clicks(site_server: str, chrome) -> None:
         assert "# 步骤 3：点击「删除」" in code
         assert "# 步骤 4：点击「图标按钮」" in code
         assert "# 步骤 5：点击「Development Mode」" in code
-        assert code.count("# ⚠ 定位不稳：只能按页面位置查找") == 1
-        assert "定位不稳，按页面位置查找" in (session_dir / "timeline.md").read_text(encoding="utf-8")
+        assert code.count("# ⚠ 定位不稳：只靠临时浮层或页面位置定位") == 1
+        assert "定位不稳，靠临时浮层或页面位置查找" in (session_dir / "timeline.md").read_text(encoding="utf-8")
 
         with sync_playwright() as pw:
             browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
@@ -692,6 +692,51 @@ def test_pointer_press_and_navigation_fallback_headless(site_server: str, headle
     cfg = Config(home=home, port=headless_chrome.port, user_data_dir=headless_chrome.profile)
     try:
         _run_pointer_fallback_flow(cfg, site_server, headless_chrome.port)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def test_first_visible_match_clicks_the_visible_duplicate_headless(site_server: str, headless_chrome) -> None:
+    from jweaver.session import RecordingSession
+
+    home = Path(tempfile.mkdtemp(prefix="jweaver-e2e-"))
+    try:
+        session = RecordingSession(home / "sessions" / "visible", port=headless_chrome.port)
+        session.emit("session_start", port=headless_chrome.port, t=1_000)
+        session.emit("page_open", page="p1", url=site_server, title="jweaver 实验页", t=1_100)
+        session.emit("click", page="p1", url=site_server, el={"tag": "span", "text": "Scheduled Task", "attrs": {}}, t=1_200)
+        session.emit("checkpoint", page="p1", url=site_server, title="jweaver 实验页", label="打开任务", t=1_300)
+        session.close()
+
+        generated = generate_script(
+            session.dir,
+            cdp_endpoint=f"http://127.0.0.1:{headless_chrome.port}",
+            wait_min=0.05,
+            wait_max=0.15,
+        )
+        code = Path(generated["script"]).read_text(encoding="utf-8")
+        assert generated["unstable_steps"] == []
+        assert "('text', 'Scheduled Task', '')" in code
+        assert "filter(visible=True).first" in code
+
+        run = subprocess.run(
+            [sys.executable, str(generated["script"])],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            encoding="utf-8",
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "元素未出现" not in run.stdout + run.stderr
+        assert "[步骤 2] 点击「Scheduled Task」" in run.stdout
+
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{headless_chrome.port}")
+            page = next(p for p in browser.contexts[0].pages if p.locator("#dup-out").count())
+            assert page.locator("#dup-out").inner_text() == "visible clicked"
+            assert page.locator("#menu-templates span").is_hidden()
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

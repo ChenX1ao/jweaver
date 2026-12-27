@@ -743,7 +743,7 @@ def test_generate_script_names_icon_buttons_and_marks_positional_steps(tmp_path:
     assert "('title', '保存', '')" in code
     assert "('css', '#icon-save-btn', '')" in code
     assert "('data', 'delete-row', 'data-action')" in code
-    assert code.count("# ⚠ 定位不稳：只能按页面位置查找") == 2
+    assert code.count("# ⚠ 定位不稳：只靠临时浮层或页面位置定位") == 2
     assert result["unstable_steps"] == [4, 5]
     compile(code, "generated", "exec")
 
@@ -829,12 +829,95 @@ def test_text_plus_xpath_click_is_not_marked_unstable(tmp_path: Path) -> None:
     result = generate_script(session.dir)
     code = Path(result["script"]).read_text(encoding="utf-8")
     assert result["unstable_steps"] == [3]
-    assert code.count("# ⚠ 定位不稳：只能按页面位置查找") == 1
+    assert code.count("# ⚠ 定位不稳：只靠临时浮层或页面位置定位") == 1
     step_2 = code[code.index("def step_02"):code.index("def step_03")]
     assert step_2.index("('text', 'Development Mode'") < step_2.index("('xpath',")
     assert "定位不稳" not in step_2
     step_3 = code[code.index("def step_03"):code.index("STEPS = [")]
     assert "('xpath'," in step_3 and "定位不稳" in step_3
+
+
+def test_overlay_class_candidates_are_marked_unstable(tmp_path: Path) -> None:
+    from jweaver.locators import click_specs, is_positional, stable_css
+
+    assert not stable_css(".ant-tooltip-inner")
+    assert not stable_css(".el-dropdown-menu.is-visible")
+    assert not stable_css(".modal-backdrop.drawer-open")
+    assert stable_css(".toolbar-btn.primary")
+    assert stable_css("#tooltip-trigger")
+    tooltip_click = {
+        "tag": "span",
+        "attrs": {},
+        "css": ".ant-tooltip-inner",
+        "path": "#tip > span:nth-of-type(1)",
+        "rect": {"x": 1, "y": 2, "width": 3, "height": 4},
+    }
+    assert is_positional(click_specs({"el": tooltip_click}))
+
+    url = "http://127.0.0.1:8000/"
+
+    def session_with(name: str, el: dict) -> RecordingSession:
+        session = RecordingSession(tmp_path / name, port=9821)
+        session.emit("session_start", port=9821, t=1_000)
+        session.emit("page_open", page="p1", url=url, title="实验页", t=1_100)
+        session.emit("click", page="p1", url=url, el=el, t=1_200)
+        session.close()
+        return session
+
+    tooltip = session_with("tooltip", tooltip_click)
+    result = generate_script(tooltip.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert result["unstable_steps"] == [2]
+    assert "# ⚠ 定位不稳：只靠临时浮层或页面位置定位" in code
+    assert "('.ant-tooltip-inner'" in code or "'.ant-tooltip-inner'" in code
+
+    plain = session_with("plain", {"tag": "button", "attrs": {}, "css": ".toolbar-btn", "path": "body > button:nth-of-type(1)"})
+    result = generate_script(plain.dir)
+    assert result["unstable_steps"] == []
+    assert "定位不稳" not in Path(result["script"]).read_text(encoding="utf-8")
+
+    old = session_with("old", {"tag": "button", "role": "button", "text": "点我", "attrs": {}})
+    result = generate_script(old.dir)
+    assert result["unstable_steps"] == []
+    assert "# 步骤 2：点击「点我」" in Path(result["script"]).read_text(encoding="utf-8")
+
+
+def test_generated_wait_for_selector_takes_first_visible_match(tmp_path: Path) -> None:
+    url = "http://127.0.0.1:8000/"
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=url, title="实验页", t=1_100)
+    session.emit("click", page="p1", url=url, el={"tag": "span", "text": "Scheduled Task", "attrs": {}}, t=1_200)
+    session.close()
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    namespace = {"__name__": "generated", "__file__": str(result["script"])}
+    exec(compile(code, "generated", "exec"), namespace)
+
+    class Locator:
+        def __init__(self, visible_only: bool, findable: bool) -> None:
+            self.visible_only = visible_only
+            self.findable = findable
+
+        def filter(self, **kwargs: object) -> "Locator":
+            return Locator(kwargs.get("visible") is True, self.findable)
+
+        @property
+        def first(self) -> "Locator":
+            return self
+
+        def wait_for(self, **_kwargs: object) -> None:
+            if not self.findable or not self.visible_only:
+                raise RuntimeError("第一个匹配是隐藏的菜单模板" if self.findable else "没有可见的匹配")
+
+    class Page:
+        def __getattr__(self, name: str):
+            return lambda *args, **kwargs: Locator(visible_only=False, findable=name != "locator")
+
+    found = namespace["wait_for_selector"](Page(), [("css", ".only-hidden", ""), ("text", "Scheduled Task", "")])
+    assert found.findable and found.visible_only
+    with pytest.raises(RuntimeError, match="元素未出现"):
+        namespace["wait_for_selector"](Page(), [("css", ".only-hidden", "")])
 
 
 def test_placeholder_names_click_and_input_steps(tmp_path: Path) -> None:

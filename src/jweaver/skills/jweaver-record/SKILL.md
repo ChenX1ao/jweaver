@@ -65,7 +65,8 @@ jw generate <session_dir>
 - 默认输出 `<session_dir>/generated_script.py`，默认连接 `http://127.0.0.1:9821` 上正在运行的 jweaver 浏览器。
 - 可覆盖：`--base-url`、`--cdp-endpoint`、`--wait-min`、`--wait-max`、`--headless`、`-o`。
 - 先打开脚本看顶部配置块：`BASE_URL` 是否正确、`TIMEOUT_MS` 是否够、随机等待范围、`DIALOGS` 弹窗清单、`SECRET_ENV` 需要哪些环境变量。
-- `jw generate` 输出里的 `unstable_steps` 列出了只能按页面位置（XPath 或不稳定的 class）查找的步骤编号，有文字、占位提示、role、label、title、testid、data-* 或稳定 id/class 可用的步骤不在其中，脚本里这些步骤上方有一行「⚠ 定位不稳」；回放前优先把它们换成稳定定位（role+名称、aria-label、title、`data-testid`、稳定的 id），再跑。
+- 生成的脚本对每个定位候选都取页面上第一个可见的匹配再等它可见，同名但隐藏的元素（菜单模板之类）不会被误等。
+- `jw generate` 输出里的 `unstable_steps` 列出了只能靠页面位置（XPath 或不稳定的 class）或临时浮层（tooltip、popover、dropdown、modal 等 class）查找的步骤编号，有文字、占位提示、role、label、title、testid、data-* 或稳定 id/class 可用的步骤不在其中，脚本里这些步骤上方有一行「⚠ 定位不稳」；回放前优先把它们换成稳定定位（role+名称、aria-label、title、`data-testid`、稳定的 id），再跑。
 - 列表里的点击会记下所在的条目（`tr`、`li`、`[role=row]` 等）：步骤名是「在「某一行」这一行点击「…」」，定位先限定在这一行里再找文字，所以同名文字不会点错行。
 - 点击后页面跳转的步骤先照原样点击；目标在超时时间内找不到时，直接打开录制时跳转后的地址并打印一行说明，步骤上方的注释会写明这个退路。
 - 运行：`python <session_dir>/generated_script.py`。每一步会打印「步骤 N」；关键节点先等 URL/标题对上（最多 `TIMEOUT_MS`），再尽量等网络空闲（最多 5 秒）后截图核对；失败会截图并以非零退出。

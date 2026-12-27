@@ -223,7 +223,7 @@ def _wait_lines(specs: list[tuple], indent: str) -> list[str]:
 def _click_lines(event: dict, page_id: str, fallback_url: str = "") -> list[str]:
     lines = [_page_line(page_id)]
     if is_positional(_specs(event)):
-        lines.append("    # ⚠ 定位不稳：只能按页面位置查找，页面结构一变就失效，建议换成稳定定位")
+        lines.append("    # ⚠ 定位不稳：只靠临时浮层或页面位置定位，浮层消失或页面结构一变就找不到，建议换成稳定定位")
     specs = _spec_tuples(event)
     if specs:
         if fallback_url:
@@ -664,7 +664,7 @@ def wait_for_selector(page, specs):
     errors = []
     for spec in specs:
         try:
-            locator = make_locator(page, spec).first
+            locator = make_locator(page, spec).filter(visible=True).first
             locator.wait_for(state="visible", timeout=TIMEOUT_MS)
             return locator
         except Exception as exc:

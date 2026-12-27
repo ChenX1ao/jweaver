@@ -58,6 +58,10 @@
   <p id="task-out"></p>
   <h2>文字会变的入口</h2>
   <a id="entry" href="next.html">完整名称的入口</a>
+  <h2>同名文字两次，第一个隐藏</h2>
+  <div id="menu-templates" hidden><span>Scheduled Task</span></div>
+  <div id="menu-visible"><span onclick="document.getElementById('dup-out').textContent = 'visible clicked'">Scheduled Task</span></div>
+  <p id="dup-out"></p>
   <script>
     function iconOut(text) { document.getElementById('icon-out').textContent = text; }
     document.querySelectorAll('.ds-type').forEach((link) => link.addEventListener('click', (event) => {
