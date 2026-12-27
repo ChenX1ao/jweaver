@@ -60,7 +60,6 @@ def chrome_processes() -> list[BrowserProcess]:
     for line in output.splitlines():
         line = line.strip()
         pid, _, cmd = line.partition(" ")
-        # Chrome 的渲染/工具子进程都带 --type=，只认主进程。
         if "/Contents/MacOS/" not in cmd or " --type=" in cmd:
             continue
         dir_match = _DATA_DIR_ARG.search(cmd)

@@ -84,7 +84,7 @@ def _wait_ready(port: int, timeout: float, pid: int) -> bool:
         if version(port) is not None:
             return True
         try:
-            os.kill(pid, 0)  # signal 0 只探测进程是否存在，不发送信号
+            os.kill(pid, 0)
         except OSError:
             return False
         time.sleep(0.05)

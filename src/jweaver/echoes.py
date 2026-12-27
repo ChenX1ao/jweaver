@@ -149,11 +149,6 @@ def _match(pending: dict[tuple, dict], keys: set[tuple], allow_label: bool) -> d
 
 
 def find_echoes(events: list[dict]) -> dict[int, str]:
-    """Map event seq to the reason it repeats a prior user action.
-
-    Echo events stay in events.jsonl and keep their evidence. Script generation
-    skips them so one user action becomes one replay step.
-    """
     echoes: dict[int, str] = {}
     last_values: dict[tuple, tuple[str, bool]] = {}
     pending: dict[tuple, dict] = {}

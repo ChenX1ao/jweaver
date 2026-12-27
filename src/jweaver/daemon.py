@@ -161,7 +161,7 @@ class RecorderDaemon:
             async with async_playwright() as pw:
                 self.browser = await pw.chromium.connect_over_cdp(
                     f"http://127.0.0.1:{self.port}",
-                    no_defaults=True,  # 不改下载行为、字体和媒体
+                    no_defaults=True,
                 )
                 if not self.browser.contexts:
                     raise RuntimeError("浏览器里没有可接管的窗口，请先打开一个标签页")
@@ -310,7 +310,7 @@ class RecorderDaemon:
             self.page_titles[page_id] = title
             self.session.emit("page_open", page=page_id, url=page.url, title=title)
         try:
-            page.on("dialog", self._keep_dialog)  # 注册后 Playwright 不会自动关掉原生弹窗
+            page.on("dialog", self._keep_dialog)
             page.on("framenavigated", lambda frame: self._on_navigated(page_id, frame))
             page.on("close", lambda: self._on_page_close(page_id))
             cdp = await self.context.new_cdp_session(page)
@@ -318,7 +318,6 @@ class RecorderDaemon:
             cdp.on("Page.javascriptDialogClosed", lambda ev: self._on_dialog_closed(page_id, ev))
             await cdp.send("Page.enable")
             try:
-                # CDP：关闭后台标签页的焦点伪装
                 await cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
             except Exception:
                 pass
