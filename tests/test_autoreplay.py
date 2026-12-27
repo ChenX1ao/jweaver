@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -572,6 +573,40 @@ def test_run_steps_stops_at_the_time_limit(tmp_path: Path) -> None:
     assert runner.failed_step["time_limit_exceeded"] is True
     assert "超过总时限" in runner.failed_step["error"]
     assert "停在第 1 步" in runner.failed_step["error"]
+
+
+def _run_described_step(tmp_path: Path, descriptions: dict | None):
+    runner = _runner(tmp_path)
+    runner.module = SimpleNamespace(
+        STEPS=[(1, "打开起始页", lambda pages, context: None, "")],
+        DIALOG_ERRORS=[],
+        DIALOG_PAGE=None,
+        DIALOG_SEEN=[],
+    )
+    if descriptions is not None:
+        runner.module.DESCRIPTIONS = descriptions
+    runner.run_steps(time.monotonic() + 1)
+    return runner
+
+
+def test_run_steps_uses_step_name_when_description_is_empty(tmp_path: Path, capsys) -> None:
+    runner = _run_described_step(tmp_path, {})
+    assert "[步骤 1] 打开起始页 → 通过" in capsys.readouterr().out
+
+
+def test_run_steps_uses_description_in_output_and_report(tmp_path: Path, capsys) -> None:
+    runner = _run_described_step(tmp_path, {1: "展开 dm 文件夹"})
+    assert "[步骤 1] 展开 dm 文件夹 → 通过" in capsys.readouterr().out
+    now = datetime.now().astimezone()
+    data = runner.build_report(now, now, {"restarted": False, "launched": False})
+    assert data["steps"][0]["title"] == "展开 dm 文件夹"
+    assert "| 1 | 展开 dm 文件夹 | 通过 |" in autoreplay._report_markdown(data)
+
+
+def test_old_script_without_descriptions_replays_step_name(tmp_path: Path, capsys) -> None:
+    runner = _run_described_step(tmp_path, None)
+    assert not hasattr(runner.module, "DESCRIPTIONS")
+    assert "[步骤 1] 打开起始页 → 通过" in capsys.readouterr().out
 
 
 def test_step_timeouts_are_far_below_the_minimum_time_limit() -> None:

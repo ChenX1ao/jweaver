@@ -690,6 +690,7 @@ ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts" / time.strftime("%
 SECRET_ENV = {secret_env!r}
 DIALOGS = {dialogs}
 CHECKPOINTS = {checkpoints}
+DESCRIPTIONS = {{}}
 # =============================================================
 
 CHECKPOINT_RUNS = []

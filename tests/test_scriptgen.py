@@ -110,6 +110,7 @@ def test_generate_script_builds_a_runnable_script(tmp_path: Path) -> None:
     assert "SECRET_ENV = {'密码': 'JWEAVER_INPUT_1'}" in code
     assert "checkpoint(page, '填写完成'" in code
     assert "CHECKPOINTS = [" in code and "'texts': []" in code
+    assert "DESCRIPTIONS = {}" in code
     assert "wait_for_selector(page, [" in code
     assert "human_wait(page)" in code
 

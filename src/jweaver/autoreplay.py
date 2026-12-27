@@ -256,11 +256,14 @@ class ReplayRunner:
     def run_steps(self, deadline: float) -> None:
         by_number = {index: step for index, step in enumerate(self.steps_meta, 1)}
         for number, title, func, screenshot in self.module.STEPS:
+            step_name = str(title)
+            description = getattr(self.module, "DESCRIPTIONS", {}).get(number)
+            title = str(description or "").strip() or step_name
             if self.out_of_time(deadline):
                 self.stop_at_time_limit(number, title)
                 break
             meta = by_number.get(number)
-            kind = meta.kind if meta is not None else ("checkpoint" if str(title).startswith("关键节点") else "")
+            kind = meta.kind if meta is not None else ("checkpoint" if step_name.startswith("关键节点") else "")
             if kind == "checkpoint":
                 self.run_checkpoint_step(number, title, func, meta)
                 if self.failed_step is not None:
