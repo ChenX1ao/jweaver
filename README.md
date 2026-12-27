@@ -286,7 +286,7 @@ uv run jw skills install --agent all
 
 ## Roadmap
 
-- [ ] Windows 支持（目前 `platform.py` 只实现 macOS，启动器已留出薄平台层）。
+- [ ] Windows 支持（目前 `platform.py` 只实现 macOS，launch 已留出薄平台层）。
 - [ ] 更多浏览器/更多语言版本的定位策略。
 - [ ] 打包发布到 PyPI，提供 `uv tool install` / `pipx` 安装方式。
 
@@ -307,4 +307,4 @@ JWEAVER_E2E=1 JWEAVER_E2E_HEADLESS=1 uv run pytest tests/test_e2e.py tests/test_
 
 ## License
 
-[MIT](LICENSE) © 2026 ChenX1ao
+[MIT](LICENSE) © 2026 ChenX1ao。安全注意事项见 [SECURITY.md](SECURITY.md)。
