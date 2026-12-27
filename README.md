@@ -8,7 +8,7 @@
 
 ## 目录
 
-[这是什么](#这是什么) · [快速开始](#3-分钟快速开始macos) · [为什么做](#为什么做) · [工作流程](#工作流程) · [适用与不适用](#适用与不适用) · [注意事项](#注意事项) · [设计选择](#设计选择) · [配置](#配置) · [生成的脚本长什么样](#生成的脚本长什么样) · [给-AI-agent-的技能](#给-ai-agent-的技能) · [Roadmap](#roadmap) · [开发指南](#开发指南) · [License](#license)
+[这是什么](#这是什么) · [快速开始](#3-分钟快速开始macos) · [为什么做](#为什么做) · [工作流程](#工作流程) · [适用与不适用](#适用与不适用) · [注意事项](#注意事项) · [Roadmap](#roadmap) · [License](#license) · [更多文档](#更多文档)
 
 ## 这是什么
 
@@ -37,7 +37,7 @@ uv sync --extra dev
 uv run jw skills install --agent all
 ```
 
-这一步把 jweaver 的操作说明装给 AI（Claude Code / Codex / Agents）。装完后直接对 AI 说「帮我把这个流程自动化」，它会带着用户录（要紧处点网页右上角的「关键节点」按钮）、生成脚本、自动重放验证、修到稳定——AI 接手才是 jweaver 的完整体验。没有本地 AI 也能用命令行手动走完整流程（`jw record` / `jw generate` / `jw replay`），就像下面几步演示的那样。
+这一步把 jweaver 的操作说明装给 AI（Claude Code / Codex / Agents）。这份技能覆盖从录制、解读证据链、生成脚本初稿，到自动重放验证、按报告修脚本或带截图询问用户、写业务描述的完整流程；重放通过后把业务描述写进 `DESCRIPTIONS` 并先请用户确认。装完后直接对 AI 说「帮我把这个流程自动化」，它会带着用户录（要紧处点网页右上角的「关键节点」按钮）、生成脚本、自动重放验证、修到稳定——AI 接手才是 jweaver 的完整体验。没有本地 AI 也能用命令行手动走完整流程（`jw record` / `jw generate` / `jw replay`），就像下面几步演示的那样。
 
 ### 2. 启动 jweaver 浏览器
 
@@ -130,7 +130,7 @@ uv run jw replay <session_dir>
 
 报告写在 `<session_dir>/replay/<时间>/`：`report.md` 给人看，`report.json` 给 AI 读；每个关键节点并排放着录制截图和这次重放的截图，失败步骤单独列出是哪一步、报了什么错、两边的截图。
 
-重放的节奏参数（步骤间等待、超时放宽、总时限、`--time-limit` 覆盖）见[设计选择](#设计选择)。
+重放的节奏参数（步骤间等待、超时放宽、总时限、`--time-limit` 覆盖）见[设计选择](docs/design-choices.md)。
 
 > ⚠️ `jw replay` 默认会**先关掉 jweaver 浏览器再重开**（保证每次重放都从同样的起点开始），那里面没保存的内容会丢。不方便关浏览器时加 `--no-restart`，它会沿用当前浏览器并开一个新标签页重放。
 
@@ -183,127 +183,19 @@ flowchart TD
 - **不可逆动作先确认**：`jw replay` 会把录下来的步骤用真实的登录态再做一遍。流程里有提交、删除、付款、发送、运行任务这类动作时，跑之前先确认；不能执行的，把那一步从脚本末尾的 `STEPS` 清单里去掉。
 - **重放会重启浏览器**：`jw replay` 先关掉 9821 上的浏览器再重开（见上文），里面没保存的内容会丢。
 
-## 设计选择
-
-- **连接而不是新开**：录制和回放都通过 `connect_over_cdp` 接管正在运行的 Chrome，沿用登录态。
-- **daemon 常驻**：`record start` 后录制进程在后台跑，AI 换回合、换会话都不会打断录制。
-- **每步都留证**：截图和 DOM 快照按事件 `seq` 落盘，`timeline` 直接可点开对照。
-- **生成脚本用 sync API**：独立脚本不需要事件循环，读起来接近普通 Python，AI 和人都容易改；jweaver 内部的录制 daemon 仍用 async API 处理 CDP。
-- **重放有节制的等待**：重放前先重启浏览器、从起始页开始，保证每次起点一致；每两步之间随机等 0.5–1 秒（脚本自带的随机等待此时关闭，避免叠加）；关键节点核对网址、标题和关键文字，至少六成对上才算过；动作步骤失败只自动重试一次（等页面稳定，超时放宽到三倍），关键节点对不上不重试、直接停下；总时限默认录制时长的 5 倍（不足 1 分钟按 1 分钟计），超过就停下照常出报告，`--time-limit <分钟>` 可覆盖。
-
-## 配置
-
-| 配置 | 默认值 | 说明 |
-|---|---|---|
-| `JWEAVER_HOME` / `--home` | `~/.jweaver` | 数据根目录 |
-| `JWEAVER_PORT` / `--port` | `9821` | Chrome 调试端口 |
-| `JWEAVER_USER_DATA_DIR` | `~/.jweaver/chrome-profile` | 独立登录态目录 |
-| `JWEAVER_CHROME_APP` | `/Applications/Google Chrome.app` | Chrome.app 路径 |
-| `~/.jweaver/config.toml` | 无 | 可写 `port`、`user_data_dir`、`chrome_app` |
-| 录制输出 | `~/.jweaver/recordings/<session>/` | 证据链 |
-| 生成脚本 | `<session>/generated_script.py` | `generate` 的默认输出 |
-
-查看最终生效的配置：
-
-```bash
-uv run jw config
-```
-
-注意：
-
-- Chrome 136+ 禁止对默认 user-data-dir 开远程调试，所以 jweaver 只用独立目录；指向日常 Chrome 目录会被拒绝。
-- 如果 `jw status` 返回 `foreign_browser: true`，说明 `9821` 被另一台 Chrome 占用。jweaver 不会接管它，请换端口或先退出那台浏览器。
-- 调试端口只监听 `127.0.0.1`，不要把它转发到公网。
-
-## 生成的脚本长什么样
-
-下面是**真实生成**的片段（录制 `https://example.com/`，点击 “Learn more”，关键节点「打开示例链接」；演示端口为 `9899`，默认是 `9821`）：
-
-```python
-CDP_ENDPOINT = 'http://127.0.0.1:9899'
-BASE_URL = 'https://example.com/'
-START_URL = 'https://example.com/'
-TIMEOUT_MS = 10_000
-HEADLESS = False
-WAIT_MIN = 0.1
-WAIT_MAX = 0.3
-ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts" / time.strftime("%Y%m%d_%H%M%S")
-SECRET_ENV = {}
-DIALOGS = []
-CHECKPOINTS = []
-DESCRIPTIONS = {}
-
-
-def step_02(pages, context):
-    # 步骤 2：点击「Learn more」  (seq=14, 17:02:06)
-    page = ensure_page(pages, context, 'p1')
-    target = wait_for_selector(page, [
-        ('role', 'link', 'Learn more'),
-        ('text', 'Learn more', ''),
-        ('css', 'a[href="https://iana.org/help/example-domains"]', ''),
-        ('xpath', '//html/body[1]/a[1]', ''),
-    ])
-    human_wait(page)
-    target.click()
-
-
-def step_03(pages, context):
-    # 步骤 3：关键节点「打开示例链接」  (seq=17, 17:02:07)
-    page = ensure_page(pages, context, 'p1')
-    checkpoint(page, '打开示例链接',
-               expected_url='https://www.iana.org/help/example-domains',
-               expected_title='Example Domains')
-```
-
-脚本特点：
-
-- 顶部配置块：`CDP_ENDPOINT`、`BASE_URL`（站点地址，不含查询参数和 `#` 路由，只作参考）、`START_URL`（第 1 步打开的起始页，保留录制时的 `#` 路由）、`TIMEOUT_MS`、`HEADLESS`、随机等待上下限、产物目录、弹窗清单 `DIALOGS`、关键节点清单 `CHECKPOINTS`、步骤业务描述 `DESCRIPTIONS`、需要从环境变量读取的脱敏输入。
-- 单页应用靠网址里 `#` 后面那段区分页面：起始页保留它；录制里不紧跟在操作后两秒内的 `#` 路由变化会生成「导航到」步骤，回放时当前地址（含 `#`，去掉查询参数）不一样就打开它；紧跟在点击之后的路由变化交给下面的退路。
-- 每一步先 `wait_for_selector`，按优先级尝试定位符：role+name / label / placeholder / test-id / `data-*` / 可见文本 / 稳定 id / CSS / XPath；每个候选取页面上第一个可见的匹配再等它可见，同名但隐藏的元素（菜单模板之类）不会被误等。
-- 点击后页面会跳转的步骤先照原样点击；目标在超时时间内找不到时，直接打开录制时跳转后的地址并打印一行说明，步骤上方的注释会写明这个退路。
-- 图标按钮会记下它所属的可点击元素，优先用 role+名称、aria-label、title、`data-testid`、稳定 id 定位；只能靠页面位置或临时浮层（tooltip、popover、dropdown、modal 等 class）定位的步骤在脚本里标「⚠ 定位不稳」，并列在 `jw generate` 输出的 `unstable_steps` 里。
-- 名字是「图标按钮」或标了「⚠ 定位不稳」的步骤，脚本里步骤上方会写对应的录制截图路径（例如 `screenshots/step_0016_click.png`），回放跑到这一步时也会打印；`jw generate` 输出里的 `unclear_steps` 是步骤编号到截图路径的对应。
-- 配置块里的 `CHECKPOINTS` 按顺序记录每个关键节点的网址、标题和最多 8 段关键文字；文字优先取自录制时关键节点事件里记下的页面可见文字（`visibleLines`），排除日期时间、纯数字和含 3 位以上数字的行，优先取这一段操作新出现的；旧录制没有 `visibleLines` 时退回该节点之前最近的一份 DOM 快照。
-- 列表里的点击会记下所在的条目（`tr`、`li`、`[role=row]` 等），步骤名写成「在「某一行」这一行点击「…」」，定位先限定在这一行里再找文字，不会点到别处的同名文字。
-- 每步之间有可配置的随机等待，降低被前端动画或限流影响的概率。
-- 关键节点先等 URL 和标题对上（最多 `TIMEOUT_MS`）后截图核对；任何一步失败都会截图、打印清晰报错并以非零退出。
-- 原生弹窗照录制时的选择回放：`DIALOGS` 按顺序记录每个弹窗的类型、内容、确定/取消和 prompt 输入；遇到录制里没有的弹窗会打印类型和内容、截图、取消该弹窗并以非零退出。要改选择就直接改清单。
-- 密码等敏感输入不会写进脚本，运行时从 `JWEAVER_INPUT_*` 环境变量读取。
-
-## 给 AI agent 的技能
-
-快速开始第 1 步已经装过这份技能，这一节讲技能里到底有什么。
-
-仓库内置一份面向 AI agent 的操作说明，可以直接安装到 Claude Code / Codex / Agents 的技能目录：
-
-```bash
-uv run jw skills install --agent all
-```
-
-- `jweaver`：录制 → 解读证据链 → 生成脚本初稿 → 自动重放验证 → 按报告修脚本或带截图问用户 → 写业务描述的完整流程；重放通过后把业务描述写进 `DESCRIPTIONS`，并先请用户确认。
-
-接手的 AI 需要能看图（录制截图是判断步骤的依据），也需要执行 `jw` 命令的权限。改定位前先用 `jw probe <定位>` 在当前页面上验证新定位找得到、没被挡住，再改脚本、再跑 `jw replay`。
-
 ## Roadmap
 
 - [ ] Windows 支持（目前 `platform.py` 只实现 macOS，launch 已留出薄平台层）。
 - [ ] 更多浏览器/更多语言版本的定位策略。
 - [ ] 打包发布到 PyPI，提供 `uv tool install` / `pipx` 安装方式。
 
-## 开发指南
+## 更多文档
 
-```bash
-uv sync --extra dev
-uv run pytest
-```
-
-需要真实 Chrome 的端到端测试默认跳过；设置环境变量才会跑：
-
-```bash
-JWEAVER_E2E=1 JWEAVER_E2E_HEADLESS=1 uv run pytest tests/test_e2e.py tests/test_autoreplay_e2e.py
-```
-
-`JWEAVER_E2E_HEADLESS=1` 用无头 Chrome、临时 profile 和自动空闲端口，不弹窗口，结束后自动关闭并清理。不加时用有界面的 Chrome，可用 `JWEAVER_E2E_PORT` 指定端口。两种方式都不碰 9821。
+- [docs/recording-format.md](docs/recording-format.md) — 录制会话的目录结构与文件格式
+- [docs/generated-script.md](docs/generated-script.md) — 生成的脚本长什么样：真实片段与全部脚本特点
+- [docs/configuration.md](docs/configuration.md) — 配置项、默认值与注意事项
+- [docs/design-choices.md](docs/design-choices.md) — 设计选择与技术理由
+- [docs/development.md](docs/development.md) — 开发指南与端到端测试
 
 ## License
 
