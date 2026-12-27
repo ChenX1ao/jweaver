@@ -818,9 +818,9 @@ def _report_markdown(data: dict) -> str:
                 )
                 if step.get("recorded_screenshot"):
                     lines.append(f"  - {_image('录制', _recorded_path(step['recorded_screenshot']))}")
-        repairs = list(failed.get("repairs") or [])
-        if not repairs:
-            repairs = [repair for step in skipped for repair in step.get("repairs") or []]
+        repairs = failed.get("repairs") or [
+            repair for step in skipped for repair in step.get("repairs") or []
+        ]
         if repairs:
             lines.extend(["", "试过的修法：", "", "| 修法 | 试了 | 结果 |", "|---|---|---|"])
             for repair in repairs:
