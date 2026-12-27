@@ -325,7 +325,7 @@ def test_cli_replay_returns_one_when_checkpoints_fail(monkeypatch: pytest.Monkey
     monkeypatch.setattr(
         cli.autoreplay,
         "replay_session",
-        lambda session_dir, cfg, no_restart=False, human_wait=False, time_limit=5.0: {
+        lambda session_dir, cfg, no_restart=False, time_limit=5.0: {
             "all_passed": False,
             "checkpoints_passed": 0,
             "checkpoints_total": 1,
@@ -426,17 +426,6 @@ def test_load_module_disables_human_wait_and_caps_selector_timeout(tmp_path: Pat
     assert runner.base_timeout == 4_000 and runner.selector_timeout == 4_000
 
 
-def test_load_module_keeps_human_wait_when_asked(tmp_path: Path) -> None:
-    (tmp_path / "script.py").write_text(_MINIMAL_SCRIPT, encoding="utf-8")
-    runner = autoreplay.ReplayRunner(
-        tmp_path, tmp_path / "script.py", tmp_path / "run",
-        Config(home=tmp_path / "home", port=9821), human_wait=True,
-    )
-    runner.load_module()
-    assert runner.module.WAIT_MIN == 0.6 and runner.module.WAIT_MAX == 1.8
-    assert runner.module.human_wait(None) == 0.6
-
-
 class _Locator:
     def __init__(self, visible: bool) -> None:
         self._visible = visible
@@ -525,6 +514,34 @@ def test_run_steps_stops_at_the_time_limit(tmp_path: Path) -> None:
     assert runner.failed_step["time_limit_exceeded"] is True
     assert "超过总时限" in runner.failed_step["error"]
     assert "停在第 1 步" in runner.failed_step["error"]
+
+
+def test_run_steps_waits_between_steps_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    runner = _runner(tmp_path)
+    waits = []
+    monkeypatch.setattr(
+        autoreplay, "random",
+        SimpleNamespace(uniform=lambda low, high: waits.append((low, high)) or 0.75),
+    )
+    monkeypatch.setattr(
+        autoreplay, "time",
+        SimpleNamespace(monotonic=time.monotonic, sleep=waits.append),
+    )
+    runner.module = SimpleNamespace(
+        STEPS=[
+            (1, "打开起始页", lambda pages, context: None, ""),
+            (2, "关键节点「首页」", lambda pages, context: None, ""),
+            (3, "点击提交", lambda pages, context: None, ""),
+        ],
+        DIALOG_ERRORS=[],
+        DIALOG_PAGE=None,
+        DIALOG_SEEN=[],
+    )
+    runner.run_steps(time.monotonic() + 10)
+    assert waits == [
+        (autoreplay.STEP_WAIT_MIN, autoreplay.STEP_WAIT_MAX), 0.75,
+        (autoreplay.STEP_WAIT_MIN, autoreplay.STEP_WAIT_MAX), 0.75,
+    ]
 
 
 def _run_described_step(tmp_path: Path, descriptions: dict | None):
@@ -679,7 +696,7 @@ def test_report_markdown_includes_time_limit_basis() -> None:
 def test_cli_replay_passes_the_time_limit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys) -> None:
     seen = {}
 
-    def fake(session_dir, cfg, no_restart=False, human_wait=False, time_limit=None):
+    def fake(session_dir, cfg, no_restart=False, time_limit=None):
         seen["time_limit"] = time_limit
         return {
             "all_passed": True, "checkpoints_passed": 0, "checkpoints_total": 0,
@@ -699,3 +716,15 @@ def test_cli_replay_passes_the_time_limit(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert output["time_limit_minutes"] == 0.5
     assert output["time_limit_source"] == "override"
     assert "--time-limit" in output["time_limit_rule"]
+
+
+def test_cli_replay_has_no_human_wait_flag(tmp_path: Path, capsys) -> None:
+    flag = "--human" + "-wait"
+    assert flag not in cli._parser().format_help()
+    with pytest.raises(SystemExit) as exc:
+        cli.main([
+            "--home", str(tmp_path), "--port", "9899",
+            "replay", str(tmp_path), flag,
+        ])
+    assert exc.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err

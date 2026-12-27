@@ -50,7 +50,6 @@ def _parser() -> argparse.ArgumentParser:
     replay = sub.add_parser("replay", help="重放录制：重启浏览器、按关键节点核对、失败时重试一次")
     replay.add_argument("session_dir", help="`jw record stop` 返回的 session_dir")
     replay.add_argument("--no-restart", action="store_true", help="不重启浏览器，直接开一个新标签页重放")
-    replay.add_argument("--human-wait", action="store_true", help="保留脚本里的随机等待（默认关掉，验证更快）")
     replay.add_argument(
         "--time-limit",
         type=float,
@@ -92,8 +91,7 @@ def _dispatch(args: argparse.Namespace, cfg):
         )
     if cmd == "replay":
         return autoreplay.replay_session(
-            args.session_dir, cfg, no_restart=args.no_restart, human_wait=args.human_wait,
-            time_limit=args.time_limit,
+            args.session_dir, cfg, no_restart=args.no_restart, time_limit=args.time_limit,
         )
     if cmd == "skills":
         return install_skills(agents=args.agent)

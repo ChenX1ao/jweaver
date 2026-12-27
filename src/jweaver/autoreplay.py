@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import math
+import random
 import sys
 import time
 from datetime import datetime
@@ -20,6 +21,8 @@ TIME_LIMIT_MULTIPLIER = 5.0
 MIN_RECORDING_MINUTES = 1.0
 EXIT_TIMEOUT = 20.0
 STABLE_TIMEOUT_MS = 3_000
+STEP_WAIT_MIN = 0.5
+STEP_WAIT_MAX = 1.0
 STATUS_NO_TEXTS = "没有可核对的关键文字"
 STATUS_TEXTS = "关键文字不足六成"
 
@@ -100,7 +103,6 @@ class ReplayRunner:
         run_dir: Path,
         cfg: Config,
         no_restart: bool = False,
-        human_wait: bool = False,
         time_limit: float = MIN_RECORDING_MINUTES * TIME_LIMIT_MULTIPLIER * 60,
         time_limit_info: dict | None = None,
     ) -> None:
@@ -109,7 +111,6 @@ class ReplayRunner:
         self.run_dir = run_dir
         self.cfg = cfg
         self.no_restart = no_restart
-        self.human_wait = human_wait
         self.time_limit = time_limit
         self.time_limit_info = time_limit_info or {"time_limit_minutes": time_limit / 60}
         self.module = None
@@ -181,9 +182,8 @@ class ReplayRunner:
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
-        if not self.human_wait:
-            module.WAIT_MIN, module.WAIT_MAX = 0, 0
-            module.human_wait = lambda page: 0
+        module.WAIT_MIN, module.WAIT_MAX = 0, 0
+        module.human_wait = lambda page: 0
         module.ARTIFACTS_DIR = self.run_dir
         module.CHECKPOINT_RUNS = []
         module.DIALOG_SEEN = []
@@ -229,10 +229,12 @@ class ReplayRunner:
 
     def run_steps(self, deadline: float) -> None:
         by_number = {index: step for index, step in enumerate(self.steps_meta, 1)}
-        for number, title, func, screenshot in self.module.STEPS:
+        for index, (number, title, func, screenshot) in enumerate(self.module.STEPS):
             step_name = str(title)
             description = getattr(self.module, "DESCRIPTIONS", {}).get(number)
             title = str(description or "").strip() or step_name
+            if index and not self.out_of_time(deadline):
+                time.sleep(random.uniform(STEP_WAIT_MIN, STEP_WAIT_MAX))
             if self.out_of_time(deadline):
                 self.stop_at_time_limit(number, title)
                 break
@@ -807,7 +809,6 @@ def replay_session(
     session_dir: str | Path,
     cfg: Config,
     no_restart: bool = False,
-    human_wait: bool = False,
     time_limit: float | None = None,
     output: str | Path | None = None,
 ) -> dict:
@@ -826,7 +827,7 @@ def replay_session(
     run_dir.mkdir(parents=True)
     limit_info = resolve_time_limit(directory, time_limit)
     runner = ReplayRunner(
-        directory, script_path, run_dir, cfg, no_restart=no_restart, human_wait=human_wait,
+        directory, script_path, run_dir, cfg, no_restart=no_restart,
         time_limit=limit_info["time_limit_seconds"], time_limit_info=limit_info,
     )
     data = runner.run()
