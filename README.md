@@ -4,6 +4,10 @@
 
 **English:** jweaver captures what you do in the Chrome window you already use, saves a timestamped evidence chain (events, per-step screenshots, DOM snapshots, and checkpoints), then helps an AI agent generate a standalone Playwright script, replay it, and verify the flow. macOS only for now. The command is `jw`; the project and Python package are named `jweaver`.
 
+**名字**：jweaver = **j**ob + **weaver**，任务编织者。每一次点击、输入、跳转，都是一根散落的线；jweaver 把这些零碎的浏览器操作智能编织成一份完整、稳定、可重放的 RPA 脚本：人做一遍，AI 复现验证，之后一条命令随时重放。
+
+**English:** *jweaver* = job + weaver: it weaves scattered browser actions into one stable, replayable RPA script.
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ## 目录
