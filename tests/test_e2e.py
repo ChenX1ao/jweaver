@@ -17,6 +17,7 @@ import pytest
 from jweaver import cdp
 from jweaver import recorder
 from jweaver.config import Config
+from jweaver.platform import PlatformError, chrome_executable
 from jweaver.scriptgen import generate_script
 
 pytestmark = pytest.mark.skipif(
@@ -94,7 +95,25 @@ def site_server():
 @pytest.fixture
 def chrome():
     home = Path(tempfile.mkdtemp(prefix="jweaver-e2e-"))
-    port = int(os.environ.get("JWEAVER_E2E_PORT") or _free_port())
+    if os.environ.get("JWEAVER_E2E_HEADLESS") == "1":
+        try:
+            executable = chrome_executable()
+        except PlatformError as exc:
+            pytest.skip(f"需要本机安装 Google Chrome：{exc}")
+        profile = home / "chrome-profile"
+        profile.mkdir()
+        wrapper = home / "chrome-headless.sh"
+        wrapper.write_text(
+            f'#!/bin/sh\nexec "{executable}" --headless=new --window-size=1600,1200 "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        (home / "config.toml").write_text(
+            f'chrome_app = "{wrapper}"\nuser_data_dir = "{profile}"\n', encoding="utf-8"
+        )
+        port = _free_port()
+    else:
+        port = int(os.environ.get("JWEAVER_E2E_PORT") or _free_port())
     try:
         yield home, port
     finally:
