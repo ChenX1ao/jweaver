@@ -65,7 +65,7 @@ def test_skills_install_is_idempotent_and_targets_each_agent(tmp_path: Path, mon
     monkeypatch.delenv("CODEX_HOME", raising=False)
     result = skills.install_skills(home=tmp_path, agents="all")
     assert set(result["targets"]) == {"claude", "codex", "agents"}
-    assert result["skills"] == ["jweaver", "jweaver-record"]
+    assert result["skills"] == ["jweaver"]
     for agent in ("claude", "codex", "agents"):
         text = (tmp_path / f".{agent}" / "skills" / "jweaver" / "SKILL.md").read_text(encoding="utf-8")
         assert text.startswith("---\nname: jweaver\n")

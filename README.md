@@ -274,14 +274,13 @@ def step_03(pages, context):
 
 ## 给 AI agent 的技能
 
-仓库内置两份面向 AI agent 的操作说明，可以直接安装到 Claude Code / Codex / Agents 的技能目录：
+仓库内置一份面向 AI agent 的操作说明，可以直接安装到 Claude Code / Codex / Agents 的技能目录：
 
 ```bash
 uv run jw skills install --agent all
 ```
 
-- `jweaver`：怎么接管日常 Chrome、怎么处理弹窗和新标签页、哪些操作不能替用户做。
-- `jweaver-record`：录制 → 解读证据链 → 生成脚本初稿 → 自动重放验证 → 按报告修脚本或带截图问用户 → 写业务描述的完整流程；重放通过后把业务描述写进 `DESCRIPTIONS`，并先请用户确认。
+- `jweaver`：录制 → 解读证据链 → 生成脚本初稿 → 自动重放验证 → 按报告修脚本或带截图问用户 → 写业务描述的完整流程；重放通过后把业务描述写进 `DESCRIPTIONS`，并先请用户确认。
 
 接手的 AI 需要能看图（录制截图是判断步骤的依据），也需要执行 `jw` 命令的权限。改定位前先用 `jw probe <定位>` 在当前页面上验证新定位找得到、没被挡住，再改脚本、再跑 `jw replay`。
 
