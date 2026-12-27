@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from jweaver import cdp
 from jweaver import recorder
 from jweaver.config import Config
 from jweaver.scriptgen import generate_script
@@ -53,6 +54,31 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def _kill_browser(port: int) -> None:
+    process = cdp.find_browser_process(port)
+    if process is None:
+        return
+    try:
+        os.kill(process.pid, signal.SIGTERM)
+    except OSError:
+        return
+    for _ in range(60):
+        if cdp.find_browser_process(port) is None:
+            return
+        time.sleep(0.1)
+    process = cdp.find_browser_process(port)
+    if process is None:
+        return
+    try:
+        os.kill(process.pid, signal.SIGKILL)
+    except OSError:
+        return
+    for _ in range(20):
+        if cdp.find_browser_process(port) is None:
+            return
+        time.sleep(0.05)
+
+
 @pytest.fixture
 def site_server():
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Handler, directory=str(FIXTURES)))
@@ -69,8 +95,12 @@ def site_server():
 def chrome():
     home = Path(tempfile.mkdtemp(prefix="jweaver-e2e-"))
     port = int(os.environ.get("JWEAVER_E2E_PORT") or _free_port())
-    yield home, port
-    shutil.rmtree(home, ignore_errors=True)
+    try:
+        yield home, port
+    finally:
+        _kill_browser(port)
+        shutil.rmtree(home, ignore_errors=True)
+        assert not home.exists()
 
 
 def _cli(home: Path, port: int, *args: str, timeout: float = 150) -> dict:
@@ -96,7 +126,6 @@ def test_full_recording_to_generated_script(site_server: str, chrome) -> None:
     home, port = chrome
     launched = _cli(home, port, "launch", site_server)
     assert launched["ready"] and launched["cdp_endpoint"] == f"http://127.0.0.1:{port}"
-    pid = launched["pid"]
     try:
         started = _cli(home, port, "record", "start", "--name", "e2e")
         assert started["started"] is True
@@ -191,22 +220,13 @@ def test_full_recording_to_generated_script(site_server: str, chrome) -> None:
         artifacts = list((session_dir / "artifacts").glob("*/*.png"))
         assert artifacts
     finally:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-        time.sleep(0.8)
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
+        _kill_browser(port)
 
 
 def test_human_typing_and_label_click_generate_one_step_each(site_server: str, chrome) -> None:
     home, port = chrome
     launched = _cli(home, port, "launch", site_server)
     assert launched["ready"] and launched["cdp_endpoint"] == f"http://127.0.0.1:{port}"
-    pid = launched["pid"]
     try:
         started = _cli(home, port, "record", "start", "--name", "human")
         assert started["started"] is True
@@ -285,15 +305,7 @@ def test_human_typing_and_label_click_generate_one_step_each(site_server: str, c
         assert run.returncode == 0, run.stdout + run.stderr
         assert "完成：5 步" in run.stdout
     finally:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-        time.sleep(0.8)
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
+        _kill_browser(port)
 
 
 def test_dialog_choices_are_replayed(chrome, tmp_path: Path) -> None:
@@ -305,7 +317,6 @@ def test_dialog_choices_are_replayed(chrome, tmp_path: Path) -> None:
     site_url = f"http://127.0.0.1:{site_server.server_address[1]}/"
     launched = _cli(home, port, "launch", site_url)
     assert launched["ready"]
-    pid = launched["pid"]
     try:
         started = _cli(home, port, "record", "start", "--name", "dialogs")
         assert started["started"] is True
@@ -417,22 +428,13 @@ def test_dialog_choices_are_replayed(chrome, tmp_path: Path) -> None:
     finally:
         site_server.shutdown()
         site_server.server_close()
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-        time.sleep(0.8)
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
+        _kill_browser(port)
 
 
 def test_icon_buttons_and_label_clicks(site_server: str, chrome) -> None:
     home, port = chrome
     launched = _cli(home, port, "launch", site_server)
     assert launched["ready"]
-    pid = launched["pid"]
     try:
         started = _cli(home, port, "record", "start", "--name", "icons")
         assert started["started"] is True
@@ -509,22 +511,13 @@ def test_icon_buttons_and_label_clicks(site_server: str, chrome) -> None:
             assert page.locator("#icon-out").inner_text() == "copied"
             assert page.locator("input[value=dev]").is_checked()
     finally:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-        time.sleep(0.8)
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
+        _kill_browser(port)
 
 
 def test_row_items_and_slow_checkpoint(site_server: str, chrome) -> None:
     home, port = chrome
     launched = _cli(home, port, "launch", site_server)
     assert launched["ready"]
-    pid = launched["pid"]
     try:
         started = _cli(home, port, "record", "start", "--name", "rows")
         assert started["started"] is True
@@ -599,15 +592,7 @@ def test_row_items_and_slow_checkpoint(site_server: str, chrome) -> None:
             assert page.locator("#detail").inner_text() == "已打开：数据集 B"
             assert page.locator("#slow-out").inner_text() == "慢数据已加载"
     finally:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-        time.sleep(0.8)
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
+        _kill_browser(port)
 
 
 def _run_pointer_fallback_flow(cfg: Config, site_server: str, port: int) -> None:
@@ -791,17 +776,8 @@ def test_pointer_press_and_navigation_fallback_headed(site_server: str, chrome) 
     home, port = chrome
     launched = _cli(home, port, "launch", site_server)
     assert launched["ready"]
-    pid = launched["pid"]
     cfg = Config(home=home, port=port, user_data_dir=home / "chrome-profile")
     try:
         _run_pointer_fallback_flow(cfg, site_server, port)
     finally:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-        time.sleep(0.8)
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
+        _kill_browser(port)

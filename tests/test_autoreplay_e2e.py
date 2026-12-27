@@ -49,8 +49,8 @@ def replay_server():
         server.server_close()
 
 
-def _kill_browser(profile: Path) -> None:
-    process = cdp.find_process_using_data_dir(profile)
+def _kill_browser(port: int) -> None:
+    process = cdp.find_browser_process(port)
     if process is None:
         return
     try:
@@ -58,13 +58,20 @@ def _kill_browser(profile: Path) -> None:
     except OSError:
         return
     for _ in range(60):
-        if cdp.find_process_using_data_dir(profile) is None:
+        if cdp.find_browser_process(port) is None:
             return
         time.sleep(0.1)
+    process = cdp.find_browser_process(port)
+    if process is None:
+        return
     try:
         os.kill(process.pid, signal.SIGKILL)
     except OSError:
-        pass
+        return
+    for _ in range(20):
+        if cdp.find_browser_process(port) is None:
+            return
+        time.sleep(0.05)
 
 
 @pytest.fixture
@@ -86,13 +93,14 @@ def headless_env():
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     cfg = Config(home=home, port=port, user_data_dir=profile, chrome_app=str(wrapper))
-    launched = browser.launch(cfg)
-    assert launched["ready"], launched
     try:
+        launched = browser.launch(cfg)
+        assert launched["ready"], launched
         yield cfg
     finally:
-        _kill_browser(profile)
+        _kill_browser(port)
         shutil.rmtree(home, ignore_errors=True)
+        assert not home.exists()
 
 
 def _record(cfg: Config, url: str) -> Path:
