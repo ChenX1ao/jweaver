@@ -38,7 +38,7 @@
 | `popup` | `url` | `window.open` 打开新窗口 |
 | `dialog_open` | `dialogType`、`message` | 原生弹窗出现 |
 | `dialog_close` | `accepted`、`userInput` | 原生弹窗关闭；敏感输入会打码 |
-| `checkpoint` | `label`、`note`、`screenshot` | 关键节点 |
+| `checkpoint` | `label`、`note`、`screenshot`、`visibleLines` | 关键节点；`visibleLines` 是当时 `document.body.innerText` 按行拆开的可见文字（2–40 字、最多 80 行），供回放核对 |
 | `page_close` | — | 标签页关闭 |
 | `page_leave` | — | 页面离开 |
 | `session_end` | `events`、`checkpoints` | 录制结束 |

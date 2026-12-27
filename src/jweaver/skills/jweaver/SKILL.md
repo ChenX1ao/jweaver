@@ -44,7 +44,7 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
 - 调试端口只在本机 `127.0.0.1` 监听，不要把它转发或暴露到网络。
 - `jw status` 返回 `foreign_browser: true` 时，说明 `9821` 被另一台 Chrome 占用；不要接管它，先让用户处理，或换一个端口。
 - 端口、登录态目录等配置：`jw config` 查看；`~/.jweaver/config.toml` 可修改。
-- jweaver 不提供 `quit`：它不管理 Chrome 的生命周期。需要关闭时让用户自己退出那个窗口。
+- jweaver 不提供单独的 `quit` 命令；`jw replay` 会在命令内部正常退出并重启浏览器。需要关闭时让用户自己退出那个窗口。
 
 ## 命令速查
 
@@ -54,6 +54,7 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
 | `jw launch [网址]` | 启动或复用 jweaver 浏览器 |
 | `jw record start/status/checkpoint/stop` | 录制（详见 `jweaver-record`） |
 | `jw generate <session_dir>` | 把录制生成可独立运行的 Playwright 脚本；起始页保留单页应用的 `#` 路由，不紧跟在操作后的跳转（含 `#` 路由变化）生成「导航到」步骤；列表里的点击会带上所在条目，步骤名和定位都限定到那一行；点击后跳转的步骤在目标找不到时会直接打开录制时跳转后的地址；每个定位候选取页面上第一个可见的匹配；输出里的 `unstable_steps` 是定位不稳、只能靠临时浮层（tooltip、弹层等）或页面位置查找的步骤，要先换成稳定定位；名字是「图标按钮」或标「⚠ 定位不稳」的步骤会给出录制截图路径，`unclear_steps` 是步骤编号到截图路径的对应；配置块里的 `CHECKPOINTS` 记录每个关键节点的网址、标题和关键文字 |
+| `jw replay <session_dir>` | 重放录制：先正常退出并重启 9821 上的 jweaver 浏览器（没保存的内容会丢；`--no-restart` 可保留浏览器、开新标签页），用脚本自己的步骤函数重放；默认不加随机等待、目标第一次最多等 4 秒，关键节点核对网址、标题和关键文字（至少六成对上）；动作步骤失败会依次试「等页面稳定、超时放宽三倍」「回到上一个关键节点」「跳过」；总时限默认 5 分钟（`--time-limit` 可调），超过就停下出报告；报告在 `<session_dir>/replay/<时间>/`，退出码 0 表示全部关键节点通过；`--human-wait` 可恢复脚本里的随机等待 |
 | `jw skills install --agent all` | 安装内置技能 |
 | `jw config` | 查看生效的配置 |
 
