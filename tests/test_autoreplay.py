@@ -574,7 +574,7 @@ def test_run_steps_stops_at_the_time_limit(tmp_path: Path) -> None:
     assert "停在第 1 步" in runner.failed_step["error"]
 
 
-def test_step_timeouts_are_far_below_the_default_time_limit() -> None:
+def test_step_timeouts_are_far_below_the_minimum_time_limit() -> None:
     worst = (
         autoreplay.REPLAY_TIMEOUT_MS
         + autoreplay.STABLE_TIMEOUT_MS
@@ -582,15 +582,125 @@ def test_step_timeouts_are_far_below_the_default_time_limit() -> None:
         + 10_000
         + autoreplay.REPLAY_TIMEOUT_MS * 2
     )
-    assert worst < autoreplay.DEFAULT_TIME_LIMIT_MINUTES * 60_000
+    assert worst < (
+        autoreplay.MIN_RECORDING_MINUTES
+        * autoreplay.TIME_LIMIT_MULTIPLIER
+        * 60_000
+    )
+
+
+def _time_limit_recording(tmp_path: Path, duration_ms: int, manifest: bool = True) -> Path:
+    directory = tmp_path / "recording"
+    directory.mkdir()
+    started = 1_000_000
+    events = [
+        {"seq": 1, "t": started, "type": "session_start"},
+        {"seq": 2, "t": started + duration_ms, "type": "session_end"},
+    ]
+    (directory / report.EVENTS_FILE).write_text(
+        "".join(json.dumps(event) + "\n" for event in events), encoding="utf-8"
+    )
+    if manifest:
+        (directory / report.MANIFEST_FILE).write_text(
+            json.dumps({"duration_ms": duration_ms}), encoding="utf-8"
+        )
+    return directory
+
+
+def test_default_time_limit_is_five_times_recording_duration(tmp_path: Path) -> None:
+    directory = _time_limit_recording(tmp_path, 120_000)
+    info = autoreplay.resolve_time_limit(directory)
+    assert info["time_limit_minutes"] == 10
+    assert info["recording_duration_ms"] == 120_000
+    assert info["time_limit_multiplier"] == 5
+    assert info["time_limit_source"] == "recording_duration"
+    assert "录制时长 2 分钟" in info["time_limit_rule"]
+    assert "乘 5" in info["time_limit_rule"]
+
+
+def test_short_recording_time_limit_uses_one_minute_minimum(tmp_path: Path) -> None:
+    directory = _time_limit_recording(tmp_path, 12_000)
+    info = autoreplay.resolve_time_limit(directory)
+    assert info["time_limit_minutes"] == 5
+    assert info["recording_duration_minutes"] == 0.2
+    assert "不足 1 分钟按 1 分钟计" in info["time_limit_rule"]
+
+
+def test_explicit_time_limit_overrides_recording_duration(tmp_path: Path) -> None:
+    directory = _time_limit_recording(tmp_path, 120_000)
+    info = autoreplay.resolve_time_limit(directory, override_minutes=0.75)
+    assert info["time_limit_minutes"] == 0.75
+    assert info["time_limit_source"] == "override"
+    assert info["time_limit_multiplier"] is None
+    assert "--time-limit" in info["time_limit_rule"]
+
+
+def test_recording_duration_falls_back_to_first_and_last_events(tmp_path: Path) -> None:
+    directory = _time_limit_recording(tmp_path, 120_000, manifest=False)
+    info = autoreplay.resolve_time_limit(directory)
+    assert info["recording_duration_ms"] == 120_000
+    assert info["time_limit_minutes"] == 10
+
+
+def test_replay_session_output_includes_time_limit_basis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    directory = _time_limit_recording(tmp_path, 120_000)
+    (directory / "generated_script.py").write_text("", encoding="utf-8")
+
+    class Runner:
+        def __init__(self, *_args, time_limit_info, **_kwargs) -> None:
+            self.time_limit_info = time_limit_info
+
+        def run(self) -> dict:
+            data = {
+                "session_dir": str(directory), "all_passed": True,
+                "checkpoints_passed": 0, "checkpoints_total": 0, "failed_step": None,
+                "restart": {}, "duration_ms": 0, "time_limit_exceeded": False,
+                "report_md": str(directory / "report.md"),
+                "report_json": str(directory / "report.json"),
+            }
+            data.update(self.time_limit_info)
+            return data
+
+    monkeypatch.setattr(autoreplay, "ReplayRunner", Runner)
+    result = autoreplay.replay_session(
+        directory, Config(home=tmp_path / "home", port=9821)
+    )
+    assert result["time_limit_minutes"] == 10
+    assert result["recording_duration_ms"] == 120_000
+    assert result["time_limit_multiplier"] == 5
+    assert "录制时长 2 分钟" in result["time_limit_rule"]
+
+
+def test_report_markdown_includes_time_limit_basis() -> None:
+    info = {
+        "time_limit_minutes": 10,
+        "time_limit_rule": "录制时长 2 分钟，乘 5",
+    }
+    data = {
+        "session_dir": "/tmp/s", "script": "/tmp/s/generated_script.py",
+        "started_at": "a", "finished_at": "b", "duration_ms": 305,
+        "restart": {}, "all_passed": True, "checkpoints_passed": 0,
+        "checkpoints_total": 0, "failed_step": None, "steps": [],
+        "checkpoints": [], "no_text_checkpoints": [],
+    }
+    data.update(info)
+    text = autoreplay._report_markdown(data)
+    assert "- 总时限：10 分钟" in text
+    assert "录制时长 2 分钟" in text and "乘 5" in text
 
 
 def test_cli_replay_passes_the_time_limit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys) -> None:
     seen = {}
 
-    def fake(session_dir, cfg, no_restart=False, human_wait=False, time_limit=5.0):
+    def fake(session_dir, cfg, no_restart=False, human_wait=False, time_limit=None):
         seen["time_limit"] = time_limit
-        return {"all_passed": True, "checkpoints_passed": 0, "checkpoints_total": 0, "failed_step": None}
+        return {
+            "all_passed": True, "checkpoints_passed": 0, "checkpoints_total": 0,
+            "failed_step": None, "time_limit_minutes": 0.5,
+            "time_limit_source": "override", "recording_duration_ms": 120_000,
+            "time_limit_multiplier": None,
+            "time_limit_rule": "命令行 --time-limit 覆盖；录制时长 2 分钟",
+        }
 
     monkeypatch.setattr(cli.autoreplay, "replay_session", fake)
     assert cli.main([
@@ -598,3 +708,7 @@ def test_cli_replay_passes_the_time_limit(monkeypatch: pytest.MonkeyPatch, tmp_p
         "replay", str(tmp_path), "--time-limit", "0.5",
     ]) == 0
     assert seen["time_limit"] == 0.5
+    output = json.loads(capsys.readouterr().out)
+    assert output["time_limit_minutes"] == 0.5
+    assert output["time_limit_source"] == "override"
+    assert "--time-limit" in output["time_limit_rule"]

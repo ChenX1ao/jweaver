@@ -17,7 +17,8 @@ from .session import safe_name
 from .visible_text import VISIBLE_LINES_JS
 
 REPLAY_TIMEOUT_MS = 4_000
-DEFAULT_TIME_LIMIT_MINUTES = 5.0
+TIME_LIMIT_MULTIPLIER = 5.0
+MIN_RECORDING_MINUTES = 1.0
 EXIT_TIMEOUT = 20.0
 STABLE_TIMEOUT_MS = 5_000
 REPAIR_STABLE = "等页面稳定、超时放宽三倍"
@@ -124,7 +125,8 @@ class ReplayRunner:
         cfg: Config,
         no_restart: bool = False,
         human_wait: bool = False,
-        time_limit: float = DEFAULT_TIME_LIMIT_MINUTES * 60,
+        time_limit: float = MIN_RECORDING_MINUTES * TIME_LIMIT_MULTIPLIER * 60,
+        time_limit_info: dict | None = None,
     ) -> None:
         self.session_dir = session_dir
         self.script_path = script_path
@@ -133,6 +135,7 @@ class ReplayRunner:
         self.no_restart = no_restart
         self.human_wait = human_wait
         self.time_limit = time_limit
+        self.time_limit_info = time_limit_info or {"time_limit_minutes": time_limit / 60}
         self.module = None
         self.context = None
         self.browser = None
@@ -697,7 +700,7 @@ class ReplayRunner:
     def build_report(self, started_at, finished_at, restart_info) -> dict:
         failed = self.failed_step
         all_passed = failed is None and all(item["passed"] for item in self.checkpoints)
-        return {
+        data = {
             "session_dir": str(self.session_dir),
             "script": str(self.script_path),
             "started_at": started_at.isoformat(timespec="seconds"),
@@ -707,7 +710,6 @@ class ReplayRunner:
             "all_passed": all_passed,
             "checkpoints_passed": sum(1 for item in self.checkpoints if item["passed"]),
             "checkpoints_total": len(self.checkpoints),
-            "time_limit_minutes": self.time_limit / 60,
             "time_limit_exceeded": bool(failed and failed.get("time_limit_exceeded")),
             "failed_step": failed,
             "steps": self.steps,
@@ -718,6 +720,8 @@ class ReplayRunner:
             "report_md": str(self.run_dir / "report.md"),
             "report_json": str(self.run_dir / "report.json"),
         }
+        data.update(self.time_limit_info)
+        return data
 
 
 def _image(alt: str, path: str) -> str:
@@ -734,6 +738,11 @@ def _report_markdown(data: dict) -> str:
     lines.append(f"- 脚本：`{data['script']}`")
     lines.append(f"- 时间：{data['started_at']} → {data['finished_at']}")
     lines.append(f"- 总耗时：{data.get('duration_ms', 0)} ms")
+    if "time_limit_minutes" in data:
+        lines.append(
+            f"- 总时限：{data['time_limit_minutes']:g} 分钟"
+            f"（{data.get('time_limit_rule', '未记录算法')}）"
+        )
     restart = data.get("restart") or {}
     if restart.get("skipped"):
         lines.append("- 浏览器：未重启（--no-restart）")
@@ -747,7 +756,8 @@ def _report_markdown(data: dict) -> str:
     if data.get("time_limit_exceeded") and failed:
         lines.append(
             f"- 超过总时限：停在第 {failed.get('number')} 步，"
-            f"已用 {failed.get('elapsed_ms', 0)} ms（时限 {data.get('time_limit_minutes', 5):g} 分钟）"
+            f"已用 {failed.get('elapsed_ms', 0)} ms"
+            f"（时限 {data.get('time_limit_minutes', 0):g} 分钟）"
         )
     if failed:
         lines.append(
@@ -839,19 +849,88 @@ def write_reports(data: dict, run_dir: Path) -> None:
     (run_dir / "report.md").write_text(_report_markdown(data), encoding="utf-8")
 
 
+def recording_duration_ms(session_dir: Path, events: list[dict] | None = None) -> int:
+    manifest_path = session_dir / report.MANIFEST_FILE
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifest = {}
+        if not isinstance(manifest, dict):
+            manifest = {}
+        duration = manifest.get("duration_ms")
+        if (
+            isinstance(duration, (int, float))
+            and not isinstance(duration, bool)
+            and math.isfinite(duration)
+            and duration > 0
+        ):
+            return int(duration)
+        try:
+            started = datetime.fromisoformat(str(manifest.get("started_at")))
+            ended = datetime.fromisoformat(str(manifest.get("ended_at")))
+            duration_ms = int((ended - started).total_seconds() * 1000)
+            if duration_ms >= 0:
+                return duration_ms
+        except (TypeError, ValueError):
+            pass
+    if events is None:
+        events = report.read_events(session_dir)
+    times = [
+        event["t"]
+        for event in events
+        if isinstance(event.get("t"), (int, float)) and not isinstance(event.get("t"), bool)
+    ]
+    return max(0, int(times[-1] - times[0])) if len(times) >= 2 else 0
+
+
+def resolve_time_limit(
+    session_dir: Path,
+    override_minutes: float | None = None,
+    events: list[dict] | None = None,
+) -> dict:
+    if override_minutes is not None and (
+        not math.isfinite(override_minutes) or override_minutes <= 0
+    ):
+        raise ValueError("time_limit 必须大于 0")
+    recorded_ms = recording_duration_ms(session_dir, events)
+    recorded_minutes = recorded_ms / 60_000
+    if override_minutes is None:
+        counted_minutes = max(recorded_minutes, MIN_RECORDING_MINUTES)
+        limit_minutes = counted_minutes * TIME_LIMIT_MULTIPLIER
+        source = "recording_duration"
+        multiplier: float | None = TIME_LIMIT_MULTIPLIER
+        rule = f"录制时长 {recorded_minutes:g} 分钟"
+        if recorded_minutes < MIN_RECORDING_MINUTES:
+            rule += "，不足 1 分钟按 1 分钟计"
+        rule += f"，乘 {TIME_LIMIT_MULTIPLIER:g}"
+    else:
+        limit_minutes = override_minutes
+        source = "override"
+        multiplier = None
+        rule = f"命令行 --time-limit 覆盖；录制时长 {recorded_minutes:g} 分钟"
+    return {
+        "time_limit_seconds": limit_minutes * 60,
+        "time_limit_minutes": limit_minutes,
+        "time_limit_source": source,
+        "recording_duration_ms": recorded_ms,
+        "recording_duration_minutes": recorded_minutes,
+        "time_limit_multiplier": multiplier,
+        "time_limit_rule": rule,
+    }
+
+
 def replay_session(
     session_dir: str | Path,
     cfg: Config,
     no_restart: bool = False,
     human_wait: bool = False,
-    time_limit: float = DEFAULT_TIME_LIMIT_MINUTES,
+    time_limit: float | None = None,
     output: str | Path | None = None,
 ) -> dict:
     directory = Path(session_dir).expanduser()
     if not (directory / report.EVENTS_FILE).is_file():
         raise ValueError(f"{directory} 里没有 {report.EVENTS_FILE}，这不是一个录制会话目录")
-    if not math.isfinite(time_limit) or time_limit <= 0:
-        raise ValueError("time_limit 必须大于 0")
     script_path = Path(output).expanduser() if output else directory / scriptgen.DEFAULT_OUTPUT_NAME
     if not script_path.is_file():
         scriptgen.generate_script(directory, output=script_path, cdp_endpoint=cfg.cdp_url)
@@ -862,9 +941,10 @@ def replay_session(
         run_dir = directory / "replay" / f"{stamp}_{suffix}"
         suffix += 1
     run_dir.mkdir(parents=True)
+    limit_info = resolve_time_limit(directory, time_limit)
     runner = ReplayRunner(
         directory, script_path, run_dir, cfg, no_restart=no_restart, human_wait=human_wait,
-        time_limit=time_limit * 60,
+        time_limit=limit_info["time_limit_seconds"], time_limit_info=limit_info,
     )
     data = runner.run()
     failed = data.get("failed_step")
@@ -877,7 +957,7 @@ def replay_session(
         failed_text = f"步骤 {failed['number']} {failed['title']}"
     else:
         failed_text = None
-    return {
+    result = {
         "session_dir": data["session_dir"],
         "all_passed": data["all_passed"],
         "checkpoints_passed": data["checkpoints_passed"],
@@ -886,11 +966,22 @@ def replay_session(
         "restart": data["restart"],
         "duration_ms": data.get("duration_ms", 0),
         "restart_duration_ms": (data.get("restart") or {}).get("duration_ms", 0),
-        "time_limit_minutes": data.get("time_limit_minutes", DEFAULT_TIME_LIMIT_MINUTES),
         "time_limit_exceeded": data.get("time_limit_exceeded", False),
         "report": data["report_md"],
         "report_json": data["report_json"],
     }
+    result.update({
+        key: data[key]
+        for key in (
+            "time_limit_minutes",
+            "time_limit_source",
+            "recording_duration_ms",
+            "recording_duration_minutes",
+            "time_limit_multiplier",
+            "time_limit_rule",
+        )
+    })
+    return result
 
 
 __all__ = [
@@ -899,7 +990,9 @@ __all__ = [
     "StepOutcome",
     "graceful_close",
     "match_key_texts",
+    "recording_duration_ms",
     "replay_session",
+    "resolve_time_limit",
     "restart_browser",
     "wait_for_exit",
     "write_reports",

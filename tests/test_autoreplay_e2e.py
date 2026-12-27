@@ -176,6 +176,9 @@ def test_replay_passes_and_reports_side_by_side(replay_server: str, headless_env
     data, report_json, markdown = _report(result)
     assert data["all_passed"] is True
     assert data["checkpoints_passed"] == 2 and data["checkpoints_total"] == 2
+    assert data["time_limit_source"] == "recording_duration"
+    assert data["time_limit_minutes"] == 5 and data["time_limit_multiplier"] == 5
+    assert "录制时长" in markdown and "乘 5" in markdown
     assert [step["result"] for step in report_json["steps"]] == ["通过"] * 4
     assert markdown.count("| 录制 | 重放 |") == 2
     assert "../../screenshots/checkpoint_01" in markdown
@@ -263,6 +266,8 @@ def test_replay_stops_at_the_total_time_limit(replay_server: str, headless_env: 
     assert result.returncode == 1, result.stdout + result.stderr
     data = _stdout_json(result.stdout)
     assert data["time_limit_exceeded"] is True
+    assert data["time_limit_source"] == "override"
+    assert data["time_limit_multiplier"] is None
     assert "超过总时限" in data["failed_step"] and "停在第" in data["failed_step"]
     report_json = json.loads(Path(data["report_json"]).read_text(encoding="utf-8"))
     assert report_json["time_limit_exceeded"] is True

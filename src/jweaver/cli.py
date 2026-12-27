@@ -51,7 +51,11 @@ def _parser() -> argparse.ArgumentParser:
     replay.add_argument("session_dir", help="`jw record stop` 返回的 session_dir")
     replay.add_argument("--no-restart", action="store_true", help="不重启浏览器，直接开一个新标签页重放")
     replay.add_argument("--human-wait", action="store_true", help="保留脚本里的随机等待（默认关掉，验证更快）")
-    replay.add_argument("--time-limit", type=float, default=5.0, help="重放总时限（分钟，默认 5）")
+    replay.add_argument(
+        "--time-limit",
+        type=float,
+        help="覆盖重放总时限（分钟）；默认为录制时长的 5 倍，录制不足 1 分钟按 1 分钟计",
+    )
 
     skills = sub.add_parser("skills", help="管理内置的 AI 技能")
     skills_sub = skills.add_subparsers(dest="skills_command", required=True)
