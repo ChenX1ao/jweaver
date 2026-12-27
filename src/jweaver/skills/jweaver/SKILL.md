@@ -22,12 +22,12 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
        page.goto("https://example.com")
    ```
 
-3. **让用户看到结果**：`page.bring_to_front()` 把窗口拉到最前；`context.new_page()` 新开标签页，找已有标签页用 `[p for p in context.pages if "example" in p.url]`。需要等待、截图留证、确认闸门时用工具箱 `from jweaver.replay import Replay`（见 `jweaver-record` 技能）。
+3. **让用户看到结果**：`page.bring_to_front()` 把窗口拉到最前；`context.new_page()` 新开标签页，找已有标签页用 `[p for p in context.pages if "example" in p.url]`。需要等待、截图留证时用 Playwright 的 `locator.wait_for()` / `page.screenshot()`；不可逆动作前先问用户（见 `jweaver-record` 技能）。
 
 ## 规则
 
 - 连接一律写 `connect_over_cdp(..., no_defaults=True)`：不改用户浏览器的下载行为和字体/媒体设置。脚本结束只断开连接，浏览器保持打开（`browser.close()` 同样只是断开）。
-- **原生弹窗**：页面可能弹 `alert` / `confirm` 时，先注册「只记录、不代答」的监听器，否则 Playwright 会替用户自动关掉：`page.on("dialog", lambda dialog: None)`。想自己处理用 `with page.expect_event("dialog") as info: ...`，再 `info.value.accept()`；用 `Replay` 时不用自己挂。
+- **原生弹窗**：页面可能弹 `alert` / `confirm` 时，先注册「只记录、不代答」的监听器，否则 Playwright 会替用户自动关掉：`page.on("dialog", lambda dialog: None)`。想自己处理用 `with page.expect_event("dialog") as info: ...`，再 `info.value.accept()`。
 - 调试端口只在本机 `127.0.0.1` 监听，不要转发或暴露到网络。`jw status` 返回 `foreign_browser: true` 说明 `9821` 被另一台 Chrome 占用，不要接管，先让用户处理或换端口。
 - 配置用 `jw config` 查看，`~/.jweaver/config.toml` 可修改。jweaver 不提供 `quit` 命令；`jw replay` 会在命令内部正常退出并重启浏览器，需要关闭时让用户自己退出那个窗口。
 

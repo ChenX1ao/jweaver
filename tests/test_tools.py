@@ -2,14 +2,13 @@ import asyncio
 import json
 import shutil
 import socket
-import sys
 import tempfile
 import tomllib
 from pathlib import Path
 
 import pytest
 
-from jweaver import cli, recorder, replay, skills
+from jweaver import cli, recorder, skills
 from jweaver.config import Config
 from jweaver.control import ControlError, send_command, serve
 from jweaver.session import RecordingSession, new_session_dir
@@ -80,88 +79,6 @@ def test_skills_install_honours_codex_home(tmp_path: Path, monkeypatch: pytest.M
     assert skills.agent_target_root("codex", tmp_path) == tmp_path / "codex-home" / "skills"
     with pytest.raises(ValueError, match="未知 agent"):
         skills.install_skills(home=tmp_path, agents="claude,vim")
-
-
-class FakePage:
-    def __init__(self) -> None:
-        self.waits: list[float] = []
-        self.calls: list[str] = []
-        self.url = "https://shop.test/order"
-
-    def wait_for_timeout(self, ms: float) -> None:
-        self.waits.append(ms)
-
-    def wait_for_load_state(self, state: str, timeout: float | None = None) -> None:
-        self.calls.append(f"load:{state}:{timeout}")
-
-    def screenshot(self, path: str, full_page: bool = False) -> None:
-        self.calls.append("screenshot")
-        Path(path).write_bytes(b"\x89PNG")
-
-
-def test_human_wait_stays_in_range(tmp_path: Path) -> None:
-    page = FakePage()
-    tool = replay.Replay(Config(home=tmp_path), run_dir=tmp_path / "run", auto_confirm=True, wait=(0.2, 0.4))
-    seconds = [tool.human_wait(page) for _ in range(50)]
-    assert all(0.2 <= s <= 0.4 for s in seconds)
-    assert len(set(seconds)) > 1
-    assert tool.human_wait(page, 1, 1) == 1 and page.waits[-1] == 1000
-
-
-def test_checkpoint_numbers_and_names_files(tmp_path: Path) -> None:
-    tool = replay.Replay(Config(home=tmp_path), run_dir=tmp_path / "run", auto_confirm=True)
-    first = tool.checkpoint(FakePage(), "打开…")
-    second = tool.checkpoint(FakePage(), "完成")
-    assert Path(first).name.startswith("01_打开") and Path(second).name.startswith("02_完成")
-    assert len(tool.checkpoints) == 2
-
-
-def test_checkpoint_waits_for_network_idle_before_screenshot(tmp_path: Path) -> None:
-    page = FakePage()
-
-    def wait_for_load_state(state: str, timeout: float | None = None) -> None:
-        page.calls.append(f"load:{state}:{timeout}")
-        if state == "networkidle":
-            raise RuntimeError("busy")
-
-    page.wait_for_load_state = wait_for_load_state
-    tool = replay.Replay(Config(home=tmp_path), run_dir=tmp_path / "run", auto_confirm=True)
-    tool.checkpoint(page, "加载完成")
-    assert page.calls == ["load:networkidle:5000", "screenshot"]
-
-
-def test_confirm_gate_blocks_unattended_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    tool = replay.Replay(Config(home=tmp_path), run_dir=tmp_path / "run")
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-    with pytest.raises(replay.ConfirmAborted, match="JWEAVER_AUTO_CONFIRM"):
-        tool.confirm("即将提交")
-    tool_auto = replay.Replay(Config(home=tmp_path), run_dir=tmp_path / "run", auto_confirm=True)
-    tool_auto.confirm("即将提交")
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda prompt: "n")
-    with pytest.raises(replay.ConfirmAborted, match="已在确认点停下"):
-        replay.Replay(Config(home=tmp_path), run_dir=tmp_path / "run").confirm("即将提交")
-
-
-def test_replay_watches_dialogs_without_answering(headless_chrome, tmp_path: Path, capsys) -> None:
-    port = headless_chrome.port
-    with replay.Replay(Config(home=tmp_path, port=port), run_dir=tmp_path / "run") as tool:
-        page = tool.page
-        page.set_content("<button id='b'>go</button>")
-        with page.expect_event("dialog") as first:
-            page.evaluate("setTimeout(() => confirm('工具箱弹窗'), 0)")
-        dialog = first.value
-        assert dialog.type == "confirm" and dialog.message == "工具箱弹窗"
-        dialog.accept()
-
-        new_page = tool.new_page()
-        new_page.set_content("<button id='b'>go</button>")
-        with new_page.expect_event("dialog") as second:
-            new_page.evaluate("setTimeout(() => alert('第二个弹窗'), 0)")
-        second.value.accept()
-    output = capsys.readouterr().out
-    assert "页面有弹窗等待回应（confirm）：工具箱弹窗" in output
-    assert "页面有弹窗等待回应（alert）：第二个弹窗" in output
 
 
 def test_stale_state_is_cleaned_up_when_daemon_is_gone(tmp_path: Path) -> None:
