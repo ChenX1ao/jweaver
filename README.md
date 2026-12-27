@@ -8,7 +8,7 @@
 
 ## 目录
 
-[这是什么](#这是什么) · [为什么做](#为什么做) · [工作流程](#工作流程) · [快速开始](#3-分钟快速开始macos) · [适用与不适用](#适用与不适用) · [注意事项](#注意事项) · [设计选择](#设计选择) · [配置](#配置) · [生成的脚本长什么样](#生成的脚本长什么样) · [给-AI-agent-的技能](#给-ai-agent-的技能) · [Roadmap](#roadmap) · [开发指南](#开发指南) · [License](#license)
+[这是什么](#这是什么) · [快速开始](#3-分钟快速开始macos) · [为什么做](#为什么做) · [工作流程](#工作流程) · [适用与不适用](#适用与不适用) · [注意事项](#注意事项) · [设计选择](#设计选择) · [配置](#配置) · [生成的脚本长什么样](#生成的脚本长什么样) · [给-AI-agent-的技能](#给-ai-agent-的技能) · [Roadmap](#roadmap) · [开发指南](#开发指南) · [License](#license)
 
 ## 这是什么
 
@@ -20,6 +20,121 @@ jweaver 是一个给 AI agent 用的浏览器录制与回放工具：
 - 你在网页上操作时，它可以录下点击（包括页面在鼠标按下时就响应、不再发出 `click` 的点击）、输入、选择、跳转、滚动等全部动作。
 - 录制结束后，产出一条完整的证据链：带时间戳的操作日志、每一步的定位信息、每一步的截图（点击类步骤会用红框标出被点元素）和脱敏 DOM 快照，以及关键节点截图。
 - `jw generate` 先生成一份可独立运行的 Playwright（Python）脚本初稿，AI 再用 `jw replay` 逐步复现、对照截图并修到稳定。
+
+## 3 分钟快速开始（macOS）
+
+前置条件：macOS、Google Chrome、[uv](https://docs.astral.sh/uv/)。Python >= 3.11 由 uv 自动准备。
+
+```bash
+git clone https://github.com/ChenX1ao/jweaver.git
+cd jweaver
+uv sync --extra dev
+```
+
+### 1. 把操作说明装给你的 AI（推荐）
+
+```bash
+uv run jw skills install --agent all
+```
+
+这一步把 jweaver 的操作说明装给你的 AI（Claude Code / Codex / Agents）。装完直接跟你的 AI 说「帮我把这个流程自动化」，它会带着你录（要紧处点网页右上角的「关键节点」按钮）、生成脚本、自动重放验证、修到稳定——AI 接手才是 jweaver 的完整体验。没有本地 AI 也能用命令行手动走完整流程（`jw record` / `jw generate` / `jw replay`），就像下面几步演示的那样。
+
+### 2. 启动 jweaver 浏览器
+
+```bash
+uv run jw status
+uv run jw launch https://example.com
+```
+
+`launch` 只做一件事：用独立目录 `~/.jweaver/chrome-profile` 打开 Chrome，并带上 `--remote-debugging-port=9821`。已经在运行就直接复用，不会再开一个。
+
+> 本文的演示输出使用 `--port 9899`，因为作者的 `9821` 被日常 Chrome 占用。你本机按默认 `9821` 使用即可；端口被占用时加 `--port <其他端口>`。
+
+### 3. 开始录制
+
+```bash
+uv run jw record start --name demo
+```
+
+在 jweaver 打开的 Chrome 窗口里正常操作。右上角有一个「录制中」角标，旁边是「关键节点」按钮：
+
+- 想标记关键节点，直接点网页右上角的「**关键节点**」按钮；它会立刻隐藏角标、截图，并记一个自动编号的节点（「关键节点 1」「关键节点 2」…）。
+- 需要给节点起名字时，用命令行：
+
+  ```bash
+  uv run jw record checkpoint "提交前检查" --note "订单金额已确认"
+  ```
+
+### 4. 停止并查看证据链
+
+```bash
+uv run jw record stop
+```
+
+输出里的 `session_dir` 就是这次录制的证据目录：
+
+```text
+~/.jweaver/recordings/20261225_165740_example/
+├── events.jsonl          # 带时间戳的操作日志（每行一个 JSON 事件）
+├── evidence.jsonl        # 每步截图 / DOM 快照的索引
+├── manifest.json         # 会话统计（schema v2）
+├── timeline.md           # 人可读的时间线
+├── timeline.html         # 带截图缩略图的时间线
+├── screenshots/          # 每步截图 + 关键节点截图
+└── dom/                  # 每步脱敏 DOM 快照
+```
+
+`timeline.md` 长这样（节选自真实录制）：
+
+```markdown
+## 关键节点
+
+| # | 时间 | 节点 | 标签页 | 截图 |
+|---|---|---|---|---|
+| 1 | 00:01 | 打开示例链接 | p1 | [checkpoint_01_打开示例链接_170207.png](screenshots/checkpoint_01_打开示例链接_170207.png) |
+
+## 操作明细
+
+| # | 时间 | 标签页 | 操作 | 详情 | 证据 |
+|---|---|---|---|---|---|
+| 14 | 00:00 | p1 | 点击 | link「Learn more」 | [截图](screenshots/step_0014_click.png) [DOM](dom/step_0014_click.html) |
+| 17 | 00:01 | p1 | 关键节点 | 打开示例链接 — README demo | [截图](screenshots/checkpoint_01_打开示例链接_170207.png) |
+```
+
+### 5. 生成并运行 Playwright 脚本
+
+```bash
+uv run jw generate <session_dir>
+uv run python <session_dir>/generated_script.py
+```
+
+真实输出（录制 `https://example.com/`，点击 “Learn more”，再标记关键节点）：
+
+```text
+[步骤 1] 打开起始页
+[步骤 2] 点击「Learn more」
+[步骤 3] 关键节点「打开示例链接」
+[关键节点] 打开示例链接 → .../artifacts/20261225_165915/01_打开示例链接.png
+完成：3 步，1 个关键节点；证据在 .../artifacts/20261225_165915
+```
+
+脚本默认连接正在运行的 jweaver 浏览器（`CDP_ENDPOINT`）；把 `CDP_ENDPOINT` 改成空字符串，它会自己启动一个浏览器，此时 `HEADLESS` 才生效。每次运行的截图和失败截图在脚本旁边的 `artifacts/<时间>/`。
+
+### 6. 自动重放并核对
+
+```bash
+uv run jw replay <session_dir>
+```
+
+没有 `generated_script.py` 时会先生成，然后加载这份脚本，用它自己的步骤函数和辅助函数重放。默认先让 9821 上的 jweaver 浏览器正常退出再重新打开，用第一个标签页打开起始地址；每一步打印编号、业务描述（没有则用步骤名）和页面变化，关键节点核对网址、标题和关键文字（至少六成对上）。动作步骤失败时只自动重试一次：等页面稳定（最多 3 秒网络空闲），把超时放宽到三倍再试；仍失败就立刻停下并出报告。跑完浏览器保持打开，停在最后的页面上；退出码 0 表示所有关键节点通过，否则为 1。
+
+重放时每两步之间随机等 0.5 到 1 秒（第一步之前不等），脚本自带的随机等待在重放时关闭，避免两份等待叠加；目标第一次最多等 4 秒，重试时放宽到三倍，关键节点的网址、标题、关键文字一满足就往下走。报告里带总耗时和每一步的耗时。
+
+总时限默认是录制时长的 5 倍，录制不足 1 分钟按 1 分钟计，从开始重启浏览器算起；超过就停下并照常出报告，写明「超过总时限，停在第几步」和已经花了多久，退出码为 1。`--time-limit <分钟>` 可以覆盖默认值。
+
+> ⚠️ `jw replay` 默认会**关掉 9821 上的 jweaver 浏览器再重开**，那里面没保存的内容会丢。不方便关浏览器时加 `--no-restart`，它会沿用当前浏览器并开一个新标签页重放。
+
+报告写在 `<session_dir>/replay/<时间>/`：`report.md` 给人看，`report.json` 给 AI 读；每个关键节点都并排放着录制截图和这次重放的截图，失败步骤单独列出步骤名、业务描述、报错、重试次数、带红框的录制截图、失败截图和页面快照路径。
 
 ## 为什么做
 
@@ -65,113 +180,6 @@ flowchart TD
 ```
 
 四步：① 在 9821 的 Chrome 里录一遍；② `jw generate` 生成脚本初稿；③ `jw replay` 重启浏览器、按关键节点核对，失败时重试一次；④ AI 读报告、改脚本，必要时带着截图问你。第 ③ 步会关掉 9821 上的 jweaver 浏览器再重开，里面没保存的内容会丢。
-
-## 3 分钟快速开始（macOS）
-
-前置条件：macOS、Google Chrome、[uv](https://docs.astral.sh/uv/)。Python >= 3.11 由 uv 自动准备。
-
-```bash
-git clone https://github.com/ChenX1ao/jweaver.git
-cd jweaver
-uv sync --extra dev
-```
-
-### 1. 启动 jweaver 浏览器
-
-```bash
-uv run jw status
-uv run jw launch https://example.com
-```
-
-`launch` 只做一件事：用独立目录 `~/.jweaver/chrome-profile` 打开 Chrome，并带上 `--remote-debugging-port=9821`。已经在运行就直接复用，不会再开一个。
-
-> 本文的演示输出使用 `--port 9899`，因为作者的 `9821` 被日常 Chrome 占用。你本机按默认 `9821` 使用即可；端口被占用时加 `--port <其他端口>`。
-
-### 2. 开始录制
-
-```bash
-uv run jw record start --name demo
-```
-
-在 jweaver 打开的 Chrome 窗口里正常操作。右上角有一个「录制中」角标，旁边是「关键节点」按钮：
-
-- 想标记关键节点，直接点网页右上角的「**关键节点**」按钮；它会立刻隐藏角标、截图，并记一个自动编号的节点（「关键节点 1」「关键节点 2」…）。
-- 需要给节点起名字时，用命令行：
-
-  ```bash
-  uv run jw record checkpoint "提交前检查" --note "订单金额已确认"
-  ```
-
-### 3. 停止并查看证据链
-
-```bash
-uv run jw record stop
-```
-
-输出里的 `session_dir` 就是这次录制的证据目录：
-
-```text
-~/.jweaver/recordings/20261225_165740_example/
-├── events.jsonl          # 带时间戳的操作日志（每行一个 JSON 事件）
-├── evidence.jsonl        # 每步截图 / DOM 快照的索引
-├── manifest.json         # 会话统计（schema v2）
-├── timeline.md           # 人可读的时间线
-├── timeline.html         # 带截图缩略图的时间线
-├── screenshots/          # 每步截图 + 关键节点截图
-└── dom/                  # 每步脱敏 DOM 快照
-```
-
-`timeline.md` 长这样（节选自真实录制）：
-
-```markdown
-## 关键节点
-
-| # | 时间 | 节点 | 标签页 | 截图 |
-|---|---|---|---|---|
-| 1 | 00:01 | 打开示例链接 | p1 | [checkpoint_01_打开示例链接_170207.png](screenshots/checkpoint_01_打开示例链接_170207.png) |
-
-## 操作明细
-
-| # | 时间 | 标签页 | 操作 | 详情 | 证据 |
-|---|---|---|---|---|---|
-| 14 | 00:00 | p1 | 点击 | link「Learn more」 | [截图](screenshots/step_0014_click.png) [DOM](dom/step_0014_click.html) |
-| 17 | 00:01 | p1 | 关键节点 | 打开示例链接 — README demo | [截图](screenshots/checkpoint_01_打开示例链接_170207.png) |
-```
-
-### 4. 生成并运行 Playwright 脚本
-
-```bash
-uv run jw generate <session_dir>
-uv run python <session_dir>/generated_script.py
-```
-
-真实输出（录制 `https://example.com/`，点击 “Learn more”，再标记关键节点）：
-
-```text
-[步骤 1] 打开起始页
-[步骤 2] 点击「Learn more」
-[步骤 3] 关键节点「打开示例链接」
-[关键节点] 打开示例链接 → .../artifacts/20261225_165915/01_打开示例链接.png
-完成：3 步，1 个关键节点；证据在 .../artifacts/20261225_165915
-```
-
-脚本默认连接正在运行的 jweaver 浏览器（`CDP_ENDPOINT`）；把 `CDP_ENDPOINT` 改成空字符串，它会自己启动一个浏览器，此时 `HEADLESS` 才生效。每次运行的截图和失败截图在脚本旁边的 `artifacts/<时间>/`。
-
-### 5. 自动重放并核对
-
-```bash
-uv run jw replay <session_dir>
-```
-
-没有 `generated_script.py` 时会先生成，然后加载这份脚本，用它自己的步骤函数和辅助函数重放。默认先让 9821 上的 jweaver 浏览器正常退出再重新打开，用第一个标签页打开起始地址；每一步打印编号、业务描述（没有则用步骤名）和页面变化，关键节点核对网址、标题和关键文字（至少六成对上）。动作步骤失败时只自动重试一次：等页面稳定（最多 3 秒网络空闲），把超时放宽到三倍再试；仍失败就立刻停下并出报告。跑完浏览器保持打开，停在最后的页面上；退出码 0 表示所有关键节点通过，否则为 1。
-
-重放时每两步之间随机等 0.5 到 1 秒（第一步之前不等），脚本自带的随机等待在重放时关闭，避免两份等待叠加；目标第一次最多等 4 秒，重试时放宽到三倍，关键节点的网址、标题、关键文字一满足就往下走。报告里带总耗时和每一步的耗时。
-
-总时限默认是录制时长的 5 倍，录制不足 1 分钟按 1 分钟计，从开始重启浏览器算起；超过就停下并照常出报告，写明「超过总时限，停在第几步」和已经花了多久，退出码为 1。`--time-limit <分钟>` 可以覆盖默认值。
-
-> ⚠️ `jw replay` 默认会**关掉 9821 上的 jweaver 浏览器再重开**，那里面没保存的内容会丢。不方便关浏览器时加 `--no-restart`，它会沿用当前浏览器并开一个新标签页重放。
-
-报告写在 `<session_dir>/replay/<时间>/`：`report.md` 给人看，`report.json` 给 AI 读；每个关键节点都并排放着录制截图和这次重放的截图，失败步骤单独列出步骤名、业务描述、报错、重试次数、带红框的录制截图、失败截图和页面快照路径。
 
 ## 适用与不适用
 
@@ -273,6 +281,8 @@ def step_03(pages, context):
 - 密码等敏感输入不会写进脚本，运行时从 `JWEAVER_INPUT_*` 环境变量读取。
 
 ## 给 AI agent 的技能
+
+快速开始第 1 步已经装过这份技能，这一节讲技能里到底有什么。
 
 仓库内置一份面向 AI agent 的操作说明，可以直接安装到 Claude Code / Codex / Agents 的技能目录：
 
