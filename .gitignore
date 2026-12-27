@@ -9,6 +9,7 @@ build/
 .pytest_cache/
 .coverage
 .ruff_cache/
+uv.lock
 
 # 本机数据：Chrome 登录态、录制文件、截图、守护进程状态
 /.jweaver/
