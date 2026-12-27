@@ -14,6 +14,7 @@ from . import report
 from .control import serve
 from .recorder_js import RECORDER_JS
 from .session import RecordingSession, now_ms
+from .visible_text import VISIBLE_LINES_JS
 
 BIND = "__jweaverReport"
 
@@ -508,6 +509,10 @@ class RecorderDaemon:
                 _raise_dialog_pending()
             raise RuntimeError(f"这个标签页暂时无法截图：{e}") from e
         title = await self._title(page)
+        try:
+            visible = await asyncio.wait_for(page.evaluate(VISIBLE_LINES_JS), 5)
+        except Exception:
+            visible = []
         event = self.session.emit(
             "checkpoint",
             label=label,
@@ -516,6 +521,7 @@ class RecorderDaemon:
             url=page.url,
             title=title,
             screenshot=f"screenshots/{path.name}",
+            visibleLines=visible if isinstance(visible, list) else [],
         )
         return {
             "index": self.checkpoint_index,

@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 
-from . import __version__, browser, recorder
+from . import __version__, autoreplay, browser, recorder
 from .config import load_config
 from .control import ControlError
 from .platform import PlatformError
@@ -47,6 +47,12 @@ def _parser() -> argparse.ArgumentParser:
     generate.add_argument("--wait-max", type=float, default=1.8, help="每步随机等待上限（秒）")
     generate.add_argument("--headless", action="store_true", help="脚本自己启动浏览器时使用无头模式")
 
+    replay = sub.add_parser("replay", help="重放录制：重启浏览器、按关键节点核对、失败时逐步试修法")
+    replay.add_argument("session_dir", help="`jw record stop` 返回的 session_dir")
+    replay.add_argument("--no-restart", action="store_true", help="不重启浏览器，直接开一个新标签页重放")
+    replay.add_argument("--human-wait", action="store_true", help="保留脚本里的随机等待（默认关掉，验证更快）")
+    replay.add_argument("--time-limit", type=float, default=5.0, help="重放总时限（分钟，默认 5）")
+
     skills = sub.add_parser("skills", help="管理内置的 AI 技能")
     skills_sub = skills.add_subparsers(dest="skills_command", required=True)
     install = skills_sub.add_parser("install", help="把内置技能装到 AI agent 的技能目录")
@@ -80,6 +86,11 @@ def _dispatch(args: argparse.Namespace, cfg):
             wait_max=args.wait_max,
             headless=args.headless,
         )
+    if cmd == "replay":
+        return autoreplay.replay_session(
+            args.session_dir, cfg, no_restart=args.no_restart, human_wait=args.human_wait,
+            time_limit=args.time_limit,
+        )
     if cmd == "skills":
         return install_skills(agents=args.agent)
     if cmd == "config":
@@ -100,6 +111,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if result is not None:
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    if args.command == "replay" and isinstance(result, dict) and result.get("all_passed") is False:
+        return 1
     return 0
 
 

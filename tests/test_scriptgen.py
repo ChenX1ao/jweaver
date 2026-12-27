@@ -1096,7 +1096,7 @@ def test_generate_script_scopes_row_clicks_to_their_item(tmp_path: Path) -> None
     assert namespace["make_locator"](FakePage(), (first.kind, first.value, first.name)) == ("role", "link", "PostgreSQL")
 
 
-def test_generated_script_checkpoint_waits_for_title_and_network(headless_chrome, tmp_path: Path) -> None:
+def test_generated_script_checkpoint_waits_for_title_without_network_idle(headless_chrome, tmp_path: Path) -> None:
     port = headless_chrome.port
     site = tmp_path / "site"
     site.mkdir()
@@ -1126,13 +1126,16 @@ def test_generated_script_checkpoint_waits_for_title_and_network(headless_chrome
         assert run.returncode == 0, run.stdout + run.stderr
         assert "[关键节点] 加载完成" in run.stdout
         shot = next((session.dir / "artifacts").glob("*/01_*.png"))
-        assert shot.stat().st_mtime - started >= 2.5
+        assert 0.9 <= shot.stat().st_mtime - started < 2.5
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as pw:
             browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
             page = next(p for p in browser.contexts[0].pages if p.locator("#slow-out").count())
-            assert page.title() == "就绪" and page.locator("#slow-out").inner_text() == "慢数据已加载"
+            assert page.title() == "就绪"
+            assert page.locator("#slow-out").inner_text() == ""
+            page.wait_for_function("document.getElementById('slow-out').textContent !== ''")
+            assert page.locator("#slow-out").inner_text() == "慢数据已加载"
     finally:
         server.shutdown()
         server.server_close()

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 from . import report
 from .echoes import find_echoes
 from .locators import Locator, click_specs, element_name, is_positional
+from .visible_text import is_key_text
 
 DEFAULT_OUTPUT_NAME = "generated_script.py"
 _SKIPPED_KINDS = {"session_start", "session_end", "page_enter", "page_leave", "pointer_trace"}
@@ -405,7 +406,7 @@ def build_steps(
             add(Step("checkpoint", _title(event), page_id, [
                 _page_line(page_id),
                 f"    checkpoint(page, {event.get('label', '')!r}, expected_url={url!r}, expected_title={title!r})",
-            ], checkpoint=True))
+            ], checkpoint=True, screenshot=str(event.get("screenshot") or "")))
             continue
         if kind in ("click", "contextmenu"):
             specs = _specs(event)
@@ -600,18 +601,12 @@ def checkpoint_key_texts(events: list[dict], session_dir: str | Path) -> list[di
     for index, event in enumerate(events):
         if event.get("type") != "checkpoint":
             continue
-        html = _snapshot_html(events, index, directory)
-        texts = extract_snapshot_texts(html) if html else []
-        chosen = [text for text in texts if text not in previous][:_CHECKPOINT_TEXTS]
-        if len(chosen) < _CHECKPOINT_TEXTS:
-            chosen_set = set(chosen)
-            for text in texts:
-                if text in chosen_set:
-                    continue
-                chosen.append(text)
-                chosen_set.add(text)
-                if len(chosen) == _CHECKPOINT_TEXTS:
-                    break
+        if isinstance(event.get("visibleLines"), list):
+            texts = _visible_text_candidates(event["visibleLines"])
+        else:
+            html = _snapshot_html(events, index, directory)
+            texts = extract_snapshot_texts(html) if html else []
+        chosen = _choose_key_texts(texts, previous)
         items.append({
             "label": str(event.get("label") or ""),
             "url": str(event.get("url") or ""),
@@ -620,6 +615,32 @@ def checkpoint_key_texts(events: list[dict], session_dir: str | Path) -> list[di
         })
         previous = set(texts)
     return items
+
+
+def _visible_text_candidates(lines: list) -> list[str]:
+    texts: list[str] = []
+    seen: set[str] = set()
+    for raw in lines:
+        text = str(raw or "").strip()
+        if text in seen or not is_key_text(text):
+            continue
+        seen.add(text)
+        texts.append(text)
+    return texts
+
+
+def _choose_key_texts(texts: list[str], previous: set[str]) -> list[str]:
+    chosen = [text for text in texts if text not in previous][:_CHECKPOINT_TEXTS]
+    if len(chosen) < _CHECKPOINT_TEXTS:
+        chosen_set = set(chosen)
+        for text in texts:
+            if text in chosen_set:
+                continue
+            chosen.append(text)
+            chosen_set.add(text)
+            if len(chosen) == _CHECKPOINT_TEXTS:
+                break
+    return chosen
 
 
 def _int(value: object) -> int:
@@ -833,10 +854,6 @@ def settle(page, expected_url, expected_title):
 
 def checkpoint(page, label, expected_url="", expected_title=""):
     settle(page, expected_url, expected_title)
-    try:
-        page.wait_for_load_state("networkidle", timeout=5000)
-    except Exception:
-        pass
     actual_url = page.url
     if expected_url and not actual_url.split("?", 1)[0].startswith(expected_url.split("?", 1)[0]):
         raise AssertionError(f"关键节点「{{label}}」URL 不符：期望 {{expected_url}}，实际 {{actual_url}}")
@@ -844,7 +861,7 @@ def checkpoint(page, label, expected_url="", expected_title=""):
         raise AssertionError(f"关键节点「{{label}}」标题不符：期望 {{expected_title!r}}，实际 {{page.title()!r}}")
     ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     path = ARTIFACTS_DIR / f"{{len(CHECKPOINT_RUNS) + 1:02d}}_{{safe_name(label)}}.png"
-    page.screenshot(path=str(path), full_page=True)
+    page.screenshot(path=str(path), full_page=False)
     CHECKPOINT_RUNS.append({{"label": label, "screenshot": str(path), "url": actual_url}})
     print(f"[关键节点] {{label}} → {{path}}")
     return str(path)

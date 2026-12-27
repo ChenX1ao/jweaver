@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>重放实验页</title>
+  <style>
+    body { font: 16px/1.6 -apple-system, sans-serif; padding: 24px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>重放实验页</h1>
+  <p>欢迎来到实验页面</p>
+  <p>订单管理</p>
+  <p>数据集列表</p>
+  <p>系统设置</p>
+  <p>帮助中心</p>
+  <button id="go" type="button" class="hidden">开始处理</button>
+  <div id="result" class="hidden">
+    <h2>处理完成</h2>
+    <p>操作已成功</p>
+    <p>结果已经保存</p>
+    <p>共 3 条记录</p>
+    <p>2024-01-01</p>
+    <p>100</p>
+  </div>
+  <script>
+    const mode = new URLSearchParams(location.search).get('mode') || 'record';
+    const go = document.getElementById('go');
+    const result = document.getElementById('result');
+    if (mode === 'slow') {
+      setTimeout(() => go.classList.remove('hidden'), 2500);
+    } else if (mode !== 'never' && mode !== 'skip') {
+      go.classList.remove('hidden');
+    }
+    if (mode === 'skip') result.classList.remove('hidden');
+    go.addEventListener('click', () => result.classList.remove('hidden'));
+  </script>
+</body>
+</html>
