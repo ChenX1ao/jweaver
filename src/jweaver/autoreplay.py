@@ -7,7 +7,6 @@ import json
 import math
 import sys
 import time
-from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -28,30 +27,14 @@ STATUS_NO_TEXTS = "没有可核对的关键文字"
 STATUS_TEXTS = "关键文字不足六成"
 
 
+def _repair_result(method: str, tried: bool, ok: bool, detail: str = "") -> dict:
+    return {"method": method, "tried": tried, "ok": ok, "detail": detail}
+
+
 class CheckpointError(RuntimeError):
     def __init__(self, record: dict):
         super().__init__(record.get("status") or "关键节点未通过")
         self.record = record
-
-
-@dataclass
-class StepOutcome:
-    number: int
-    title: str
-    kind: str
-    result: str
-    repair: str = ""
-    duration_ms: int = 0
-    url_changes: list[str] = field(default_factory=list)
-    new_pages: list[str] = field(default_factory=list)
-    dialogs: int = 0
-    error: str = ""
-    recorded_screenshot: str = ""
-    failure_screenshot: str = ""
-    recorded_dom: str = ""
-    repairs: list[dict] = field(default_factory=list)
-    skip_validated: bool | None = None
-    output: str = ""
 
 
 def match_key_texts(key_texts, visible) -> tuple[list[str], list[str], float, bool, str]:
@@ -400,6 +383,34 @@ class ReplayRunner:
                 if step_record["result"] == "跳过":
                     step_record["skip_validated"] = True
 
+    def _checkpoint_record(
+        self, index, label, texts, expected_url="", expected_title="",
+        actual_url="", actual_title="", matched=None, missing=None, ratio=0.0,
+        url_ok=False, title_ok=False, passed=False, status="失败",
+        replay_screenshot="", error="",
+    ) -> dict:
+        record = {
+            "index": index + 1,
+            "label": str(label),
+            "passed": passed,
+            "status": status,
+            "url_ok": url_ok,
+            "title_ok": title_ok,
+            "expected_url": str(expected_url),
+            "actual_url": str(actual_url),
+            "expected_title": str(expected_title),
+            "actual_title": str(actual_title),
+            "texts": texts,
+            "matched": [] if matched is None else matched,
+            "missing": texts if missing is None else missing,
+            "ratio": ratio,
+            "recorded_screenshot": self.recorded_checkpoint_screenshot(index),
+            "replay_screenshot": replay_screenshot,
+        }
+        if error:
+            record["error"] = error
+        return record
+
     def _checkpoint(self, page, label, expected_url="", expected_title=""):
         index = self.checkpoint_index
         self.checkpoint_index += 1
@@ -439,24 +450,16 @@ class ReplayRunner:
             shot = screenshot.name
         except Exception:
             pass
-        record = {
-            "index": index + 1,
-            "label": str(label),
-            "passed": bool(url_ok and title_ok and texts_ok),
-            "status": status if (url_ok and title_ok) else ("网址不符" if not url_ok else "标题不符"),
-            "url_ok": bool(url_ok),
-            "title_ok": bool(title_ok),
-            "expected_url": str(expected_url),
-            "actual_url": str(actual_url),
-            "expected_title": str(expected_title),
-            "actual_title": str(actual_title),
-            "texts": texts,
-            "matched": matched,
-            "missing": missing,
-            "ratio": round(ratio, 3),
-            "recorded_screenshot": self.recorded_checkpoint_screenshot(index),
-            "replay_screenshot": shot,
-        }
+        record = self._checkpoint_record(
+            index, label, texts,
+            expected_url=expected_url, expected_title=expected_title,
+            actual_url=actual_url, actual_title=actual_title,
+            matched=matched, missing=missing, ratio=round(ratio, 3),
+            url_ok=bool(url_ok), title_ok=bool(title_ok),
+            passed=bool(url_ok and title_ok and texts_ok),
+            status=status if (url_ok and title_ok) else ("网址不符" if not url_ok else "标题不符"),
+            replay_screenshot=shot,
+        )
         self.checkpoints.append(record)
         print(
             f"[关键节点 {index + 1}] {label} → 网址 {'对' if url_ok else '错'}，"
@@ -472,25 +475,12 @@ class ReplayRunner:
         index = len(self.checkpoints)
         config = self.module.CHECKPOINTS[index] if index < len(self.module.CHECKPOINTS) else {}
         texts = [str(text) for text in config.get("texts") or []]
-        record = {
-            "index": index + 1,
-            "label": str(config.get("label") or title),
-            "passed": False,
-            "status": "失败",
-            "url_ok": False,
-            "title_ok": False,
-            "expected_url": str(config.get("url") or ""),
-            "actual_url": "",
-            "expected_title": str(config.get("title") or ""),
-            "actual_title": "",
-            "texts": texts,
-            "matched": [],
-            "missing": texts,
-            "ratio": 0.0,
-            "recorded_screenshot": self.recorded_checkpoint_screenshot(index),
-            "replay_screenshot": "",
-            "error": error,
-        }
+        record = self._checkpoint_record(
+            index, config.get("label") or title, texts,
+            expected_url=config.get("url") or "",
+            expected_title=config.get("title") or "",
+            error=error,
+        )
         self.checkpoints.append(record)
         return record
 
@@ -506,9 +496,9 @@ class ReplayRunner:
         self.selector_timeout = self.base_timeout * 3
         try:
             self.call_step(func)
-            return {"method": REPAIR_STABLE, "tried": True, "ok": True, "detail": ""}
+            return _repair_result(REPAIR_STABLE, True, True)
         except Exception as exc:
-            return {"method": REPAIR_STABLE, "tried": True, "ok": False, "detail": self.format_error(exc)}
+            return _repair_result(REPAIR_STABLE, True, False, self.format_error(exc))
         finally:
             self.module.TIMEOUT_MS = previous_timeout
             self.selector_timeout = self.base_timeout
@@ -516,29 +506,26 @@ class ReplayRunner:
     def repair_restore(self, func, meta) -> dict:
         checkpoint = self.last_checkpoint
         if not checkpoint:
-            return {"method": REPAIR_RESTORE, "tried": False, "ok": False, "detail": "没有上一个关键节点"}
+            return _repair_result(REPAIR_RESTORE, False, False, "没有上一个关键节点")
         page = self.current_page(meta)
         if page is None:
-            return {"method": REPAIR_RESTORE, "tried": True, "ok": False, "detail": "没有可用的标签页"}
+            return _repair_result(REPAIR_RESTORE, True, False, "没有可用的标签页")
         url = str(checkpoint.get("actual_url") or checkpoint.get("expected_url") or "")
         if not url:
-            return {"method": REPAIR_RESTORE, "tried": False, "ok": False, "detail": "上一个关键节点没有网址"}
+            return _repair_result(REPAIR_RESTORE, False, False, "上一个关键节点没有网址")
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=self.module.TIMEOUT_MS)
         except Exception as exc:
-            return {
-                "method": REPAIR_RESTORE,
-                "tried": True,
-                "ok": False,
-                "detail": f"打开地址失败：{self.format_error(exc)}",
-            }
+            return _repair_result(
+                REPAIR_RESTORE, True, False, f"打开地址失败：{self.format_error(exc)}"
+            )
         if not self.verify_restore(page, checkpoint):
-            return {"method": REPAIR_RESTORE, "tried": True, "ok": False, "detail": "关键文字对不上"}
+            return _repair_result(REPAIR_RESTORE, True, False, "关键文字对不上")
         try:
             self.call_step(func)
-            return {"method": REPAIR_RESTORE, "tried": True, "ok": True, "detail": ""}
+            return _repair_result(REPAIR_RESTORE, True, True)
         except Exception as exc:
-            return {"method": REPAIR_RESTORE, "tried": True, "ok": False, "detail": self.format_error(exc)}
+            return _repair_result(REPAIR_RESTORE, True, False, self.format_error(exc))
 
     def verify_restore(self, page, checkpoint) -> bool:
         expected_url = str(checkpoint.get("expected_url") or "")
@@ -574,11 +561,11 @@ class ReplayRunner:
 
     def repair_skip(self, number) -> dict:
         if self.skips_since_checkpoint >= 1:
-            return {"method": REPAIR_SKIP, "tried": False, "ok": False, "detail": "每两个关键节点之间最多跳过一步"}
+            return _repair_result(REPAIR_SKIP, False, False, "每两个关键节点之间最多跳过一步")
         remaining = self.steps_meta[number:] if number <= len(self.steps_meta) else []
         if not any(step.checkpoint for step in remaining):
-            return {"method": REPAIR_SKIP, "tried": False, "ok": False, "detail": "后面没有关键节点"}
-        return {"method": REPAIR_SKIP, "tried": True, "ok": True, "detail": ""}
+            return _repair_result(REPAIR_SKIP, False, False, "后面没有关键节点")
+        return _repair_result(REPAIR_SKIP, True, True)
 
     def fail_step(self, number, title, error, meta, screenshot, repairs) -> None:
         self.failed_step = {
@@ -621,21 +608,24 @@ class ReplayRunner:
             if page_id in before_ids and before_urls[page_id] != url
         ]
         new_pages = [url for page_id, url in after_urls.items() if page_id not in before_ids]
-        record = asdict(StepOutcome(
-            number=number,
-            title=str(title),
-            kind=kind,
-            result=result,
-            duration_ms=duration_ms,
-            url_changes=url_changes,
-            new_pages=new_pages,
-            dialogs=max(0, len(self.module.DIALOG_SEEN) - dialogs_before),
-            error=error,
-            recorded_screenshot=self.recorded_step_screenshot(meta),
-            recorded_dom=self.recorded_dom(meta),
-            output=self.last_output.strip()[-2000:],
-        ))
-        return record
+        return {
+            "number": number,
+            "title": str(title),
+            "kind": kind,
+            "result": result,
+            "repair": "",
+            "duration_ms": duration_ms,
+            "url_changes": url_changes,
+            "new_pages": new_pages,
+            "dialogs": max(0, len(self.module.DIALOG_SEEN) - dialogs_before),
+            "error": error,
+            "recorded_screenshot": self.recorded_step_screenshot(meta),
+            "failure_screenshot": "",
+            "recorded_dom": self.recorded_dom(meta),
+            "repairs": [],
+            "skip_validated": None,
+            "output": self.last_output.strip()[-2000:],
+        }
 
     def print_step_line(self, record) -> None:
         extra = []
@@ -659,17 +649,15 @@ class ReplayRunner:
         return ""
 
     def recorded_step_screenshot(self, meta, script_screenshot="") -> str:
-        candidates = []
-        if meta is not None and meta.screenshot:
-            candidates.append(meta.screenshot)
-        if script_screenshot:
-            candidates.append(script_screenshot)
-        if meta is not None:
-            event = self.event_by_seq.get(meta.seq)
-            if event and event.get("screenshot"):
-                candidates.append(str(event["screenshot"]))
+        event = self.event_by_seq.get(meta.seq) if meta is not None else None
+        candidates = [
+            getattr(meta, "screenshot", ""),
+            script_screenshot,
+            str((event or {}).get("screenshot") or ""),
+        ]
+        candidates = [candidate for candidate in candidates if candidate]
         for candidate in candidates:
-            if candidate and (self.session_dir / candidate).is_file():
+            if (self.session_dir / candidate).is_file():
                 return candidate
         return candidates[0] if candidates else ""
 
