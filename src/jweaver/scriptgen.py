@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -10,7 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from . import report
 from .echoes import find_echoes
-from .locators import Locator, click_specs, element_name, is_positional
+from .locators import click_specs, element_name, is_positional
 from .visible_text import is_key_text
 
 DEFAULT_OUTPUT_NAME = "generated_script.py"
