@@ -19,9 +19,27 @@ BIND = "__jweaverReport"
 
 USER_EVENTS = {"click", "contextmenu", "input", "change", "enter", "escape", "submit", "paste", "popup"}
 _EVIDENCE_EVENTS = USER_EVENTS | {"scroll"}
+_HIGHLIGHT_EVENTS = {"click", "contextmenu"}
+_HIGHLIGHT_PAD = 3
+_HIGHLIGHT_MIN = 24
 _UI_TOGGLE_JS = (
     "(show) => { const ui = document.getElementById('__jweaver_ui'); "
     "if (ui) ui.style.display = show ? 'flex' : 'none'; }"
+)
+_HIGHLIGHT_JS = r'''(box) => {
+  const old = document.getElementById('__jweaver_highlight');
+  if (old) old.remove();
+  const el = document.createElement('div');
+  el.id = '__jweaver_highlight';
+  el.setAttribute('style',
+    'position:fixed;left:' + box.x + 'px;top:' + box.y + 'px;' +
+    'width:' + box.width + 'px;height:' + box.height + 'px;box-sizing:border-box;' +
+    'border:2px solid #ff2d2d;border-radius:3px;background:rgba(255,45,45,.08);' +
+    'z-index:2147483647;pointer-events:none');
+  (document.body || document.documentElement).appendChild(el);
+}'''
+_CLEAR_HIGHLIGHT_JS = (
+    "() => { const el = document.getElementById('__jweaver_highlight'); if (el) el.remove(); }"
 )
 _DOM_SNAPSHOT_JS = r"""() => {
   const doc = document.documentElement.cloneNode(true);
@@ -44,14 +62,51 @@ def _raise_dialog_pending() -> None:
     raise RuntimeError("页面有弹窗在等待回应：请先在浏览器里处理弹窗，再打关键节点")
 
 
-async def _screenshot_hidden(page, path: Path, timeout: float) -> None:
+def _highlight_box(rect: object) -> dict | None:
+    if not isinstance(rect, dict) or not rect:
+        return None
+    try:
+        x = float(rect.get("x", 0))
+        y = float(rect.get("y", 0))
+        width = float(rect.get("width", 0))
+        height = float(rect.get("height", 0))
+    except (TypeError, ValueError):
+        return None
+    if width < 0 or height < 0:
+        return None
+    box_width = width + _HIGHLIGHT_PAD * 2
+    box_height = height + _HIGHLIGHT_PAD * 2
+    if width < 8 or height < 8:
+        box_width = max(box_width, _HIGHLIGHT_MIN)
+        box_height = max(box_height, _HIGHLIGHT_MIN)
+    return {
+        "x": int(round(x + width / 2 - box_width / 2)),
+        "y": int(round(y + height / 2 - box_height / 2)),
+        "width": int(round(box_width)),
+        "height": int(round(box_height)),
+    }
+
+
+async def _screenshot_hidden(page, path: Path, timeout: float, highlight: dict | None = None) -> None:
     last: Exception | None = None
     for _ in range(3):
         try:
             await page.evaluate(_UI_TOGGLE_JS, False)
             try:
-                await asyncio.wait_for(page.screenshot(path=str(path)), timeout)
-                return
+                if highlight:
+                    try:
+                        await page.evaluate(_HIGHLIGHT_JS, highlight)
+                    except Exception:
+                        pass
+                try:
+                    await asyncio.wait_for(page.screenshot(path=str(path)), timeout)
+                    return
+                finally:
+                    if highlight:
+                        try:
+                            await page.evaluate(_CLEAR_HIGHLIGHT_JS)
+                        except Exception:
+                            pass
             finally:
                 try:
                     await page.evaluate(_UI_TOGGLE_JS, True)
@@ -319,7 +374,7 @@ class RecorderDaemon:
                 **data,
             )
             if kind in _EVIDENCE_EVENTS:
-                await self._capture_step(page, event["seq"], kind)
+                await self._capture_step(page, event)
             if kind in USER_EVENTS:
                 self.last_page = page_id
                 self.last_event_ms = timestamp or now_ms()
@@ -327,15 +382,21 @@ class RecorderDaemon:
             self.errors += 1
             print(f"[jweaver] 处理网页事件失败：{e}", file=sys.stderr, flush=True)
 
-    async def _capture_step(self, page, seq: int, kind: str) -> None:
+    async def _capture_step(self, page, event: dict) -> None:
         if page is None or page.is_closed():
             return
+        seq = int(event.get("seq", 0))
+        kind = str(event.get("type") or "")
         shot_path, dom_path = self.session.step_paths(seq, kind)
         screenshot = ""
         dom = ""
+        highlight = None
+        if kind in _HIGHLIGHT_EVENTS:
+            el = event.get("el")
+            highlight = _highlight_box(el.get("rect")) if isinstance(el, dict) else None
         try:
             await asyncio.sleep(0.05)
-            await _screenshot_hidden(page, shot_path, 5)
+            await _screenshot_hidden(page, shot_path, 5, highlight)
             self.step_screenshots += 1
             screenshot = f"screenshots/{shot_path.name}"
         except Exception:

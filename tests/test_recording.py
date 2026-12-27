@@ -308,3 +308,73 @@ def test_timeline_marks_positional_clicks_and_names_icon_buttons(tmp_path: Path)
     assert "unstable_steps" in markdown
     html = (tmp_path / "s1" / "timeline.html").read_text(encoding="utf-8")
     assert 'class="unstable"' in html and report.UNSTABLE_NOTE in html
+
+
+def test_highlight_box_expands_tiny_targets() -> None:
+    from jweaver.daemon import _highlight_box
+
+    assert _highlight_box({"x": 10, "y": 20, "width": 100, "height": 30}) == {
+        "x": 7, "y": 17, "width": 106, "height": 36,
+    }
+    tiny = _highlight_box({"x": 10, "y": 20, "width": 3, "height": 4})
+    assert tiny["width"] == 24 and tiny["height"] == 24
+    zero = _highlight_box({"x": 10, "y": 20, "width": 0, "height": 0})
+    assert zero == {"x": -2, "y": 8, "width": 24, "height": 24}
+    assert _highlight_box({}) is None
+    assert _highlight_box("bad") is None
+
+
+class _FakeShotPage:
+    def __init__(self, content: str = "<html><body><p>文本</p></body></html>") -> None:
+        self.calls: list[tuple] = []
+        self.content = content
+
+    async def evaluate(self, script: str, arg=None) -> str | None:
+        self.calls.append((script, arg))
+        if "cloneNode" in script:
+            return self.content
+        return None
+
+    async def screenshot(self, path=None) -> None:
+        self.calls.append(("screenshot", path))
+
+    def is_closed(self) -> bool:
+        return False
+
+
+def test_screenshot_highlight_is_removed_after_the_shot(tmp_path: Path) -> None:
+    from jweaver.daemon import _CLEAR_HIGHLIGHT_JS, _HIGHLIGHT_JS, _screenshot_hidden
+
+    page = _FakeShotPage()
+    box = {"x": 1, "y": 2, "width": 24, "height": 24}
+    asyncio.run(_screenshot_hidden(page, tmp_path / "shot.png", 1, box))
+    scripts = [call[0] for call in page.calls]
+    assert scripts.count(_HIGHLIGHT_JS) == 1
+    assert scripts.count(_CLEAR_HIGHLIGHT_JS) == 1
+    assert scripts.index(_HIGHLIGHT_JS) < scripts.index("screenshot") < scripts.index(_CLEAR_HIGHLIGHT_JS)
+
+    checkpoint_page = _FakeShotPage()
+    asyncio.run(_screenshot_hidden(checkpoint_page, tmp_path / "checkpoint.png", 1))
+    assert all(_HIGHLIGHT_JS not in call[0] for call in checkpoint_page.calls)
+
+
+def test_capture_step_highlights_clicks_but_not_inputs(tmp_path: Path) -> None:
+    from jweaver.daemon import RecorderDaemon, _CLEAR_HIGHLIGHT_JS, _HIGHLIGHT_JS
+
+    session = RecordingSession(tmp_path / "s", port=9821)
+    daemon = RecorderDaemon(session, 9821)
+    page = _FakeShotPage()
+    rect = {"x": 10, "y": 20, "width": 3, "height": 4}
+    click = session.emit("click", page="p1", url="https://x.test/", el={"tag": "rect", "rect": rect})
+    asyncio.run(daemon._capture_step(page, click))
+    fill = session.emit("input", page="p1", url="https://x.test/", el={"tag": "input", "rect": rect})
+    asyncio.run(daemon._capture_step(page, fill))
+    session.close()
+
+    scripts = [call[0] for call in page.calls]
+    assert scripts.count(_HIGHLIGHT_JS) == 1
+    assert scripts.count(_CLEAR_HIGHLIGHT_JS) == 1
+    shot = next(call for call in page.calls if call[0] == "screenshot")
+    assert str(shot[1]).endswith("step_0001_click.png")
+    assert (tmp_path / "s" / "dom" / "step_0001_click.html").read_text(encoding="utf-8") == page.content
+    assert (tmp_path / "s" / "dom" / "step_0002_input.html").read_text(encoding="utf-8") == page.content
