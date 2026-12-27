@@ -1140,6 +1140,8 @@ def test_generated_script_checkpoint_waits_for_title_and_network(headless_chrome
 
 def test_generate_script_links_unclear_steps_to_recording_screenshots(tmp_path: Path) -> None:
     session = _icon_session(tmp_path / "s")
+    (session.dir / "screenshots" / "step_0005_click.png").write_bytes(b"")
+    (session.dir / "screenshots" / "step_0006_click.png").write_bytes(b"")
     session.write_evidence(5, screenshot="screenshots/step_0005_click.png")
     session.write_evidence(6, screenshot="screenshots/step_0006_click.png")
     result = generate_script(session.dir)
@@ -1157,6 +1159,15 @@ def test_generate_script_links_unclear_steps_to_recording_screenshots(tmp_path: 
     assert "(4, '点击「图标按钮」', step_04, 'screenshots/step_0005_click.png')" in code
     assert "(5, '点击「图标按钮」', step_05, 'screenshots/step_0006_click.png')" in code
     compile(code, "generated", "exec")
+
+
+def test_generate_script_ignores_missing_screenshot_files(tmp_path: Path) -> None:
+    session = _icon_session(tmp_path / "s")
+    session.write_evidence(5, screenshot="screenshots/step_0005_click.png")
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert result["unclear_steps"] == {}
+    assert "# 录制截图：" not in code
 
 
 def test_snapshot_texts_skip_dates_numbers_and_duplicates() -> None:

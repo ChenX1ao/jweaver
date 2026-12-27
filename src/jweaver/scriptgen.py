@@ -996,6 +996,9 @@ def generate_script(
     steps, skipped, secret_env = build_steps(events, base_url, start_url)
     dialogs, dialog_env = build_dialog_plan(events, set(secret_env.values()))
     secret_env.update(dialog_env)
+    for step in steps:
+        if step.screenshot and not (directory / step.screenshot).is_file():
+            step.screenshot = ""
     checkpoints = checkpoint_key_texts(events, directory)
     unclear_steps = {
         index: step.screenshot
