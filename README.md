@@ -1,6 +1,6 @@
 # jweaver
 
-> 录下你在 Chrome 里做过的操作，交给 AI 复现、验证，最后变成一份能独立运行的 Playwright RPA 脚本。
+> 录下在 Chrome 里做过的操作，交给 AI 复现、验证，最后变成一份能独立运行的 Playwright RPA 脚本。
 
 **English:** jweaver captures what you do in the Chrome window you already use, saves a timestamped evidence chain (events, per-step screenshots, DOM snapshots, and checkpoints), then helps an AI agent generate a standalone Playwright script, replay it, and verify the flow. macOS only for now. The command is `jw`; the project and Python package are named `jweaver`.
 
@@ -16,9 +16,9 @@ jweaver 是一个给 AI agent 用的浏览器录制与回放工具：
 
 命令行命令是 `jw`，项目名和 Python 包名仍是 `jweaver`。
 
-- 它不另开一个新浏览器，直接用你**日常在用的 Chrome**，登录态都在，不用重新登录。
-- 你在网页上操作时，它会录下点击、输入、选择、跳转、滚动等全部动作。
-- 录制结束后，你得到一份完整的证据链：带时间戳的操作日志、每一步的截图（点击会红框标出点了哪里）、脱敏 DOM 快照，以及关键节点截图。
+- 它不另开一个新浏览器，直接用**日常在用的 Chrome**，登录态都在，不用重新登录。
+- 在网页上操作时，它会录下点击、输入、选择、跳转、滚动等全部动作。
+- 录制结束后，产出一份完整的证据链：带时间戳的操作日志、每一步的截图（点击会红框标出点了哪里）、脱敏 DOM 快照，以及关键节点截图。
 - `jw generate` 先生成一份可独立运行的 Playwright（Python）脚本初稿，AI 再用 `jw replay` 逐步复现、对照截图并修到稳定。
 
 ## 3 分钟快速开始（macOS）
@@ -31,13 +31,13 @@ cd jweaver
 uv sync --extra dev
 ```
 
-### 1. 把操作说明装给你的 AI（推荐）
+### 1. 把操作说明装给 AI（推荐）
 
 ```bash
 uv run jw skills install --agent all
 ```
 
-这一步把 jweaver 的操作说明装给你的 AI（Claude Code / Codex / Agents）。装完直接跟你的 AI 说「帮我把这个流程自动化」，它会带着你录（要紧处点网页右上角的「关键节点」按钮）、生成脚本、自动重放验证、修到稳定——AI 接手才是 jweaver 的完整体验。没有本地 AI 也能用命令行手动走完整流程（`jw record` / `jw generate` / `jw replay`），就像下面几步演示的那样。
+这一步把 jweaver 的操作说明装给 AI（Claude Code / Codex / Agents）。装完后直接对 AI 说「帮我把这个流程自动化」，它会带着用户录（要紧处点网页右上角的「关键节点」按钮）、生成脚本、自动重放验证、修到稳定——AI 接手才是 jweaver 的完整体验。没有本地 AI 也能用命令行手动走完整流程（`jw record` / `jw generate` / `jw replay`），就像下面几步演示的那样。
 
 ### 2. 启动 jweaver 浏览器
 
@@ -48,7 +48,7 @@ uv run jw launch https://example.com
 
 `launch` 只做一件事：打开一个专给 jweaver 用的 Chrome（有自己的登录态，跟日常 Chrome 互不干扰）。已经在运行就直接复用，不会再开一个。
 
-> 本文的演示输出使用 `--port 9899`，因为作者的 `9821` 被日常 Chrome 占用。你本机按默认 `9821` 使用即可；端口被占用时加 `--port <其他端口>`。
+> 本文的演示输出使用 `--port 9899`，因为作者的 `9821` 被日常 Chrome 占用。本机按默认 `9821` 使用即可；端口被占用时加 `--port <其他端口>`。
 
 ### 3. 开始录制
 
@@ -140,7 +140,7 @@ uv run jw replay <session_dir>
 
 jweaver 把这两件事接起来：
 
-1. **一个专用 Chrome**：不另开新浏览器，直接用你在用的 Chrome（独立登录目录），保住登录态，AI 随时能接管。
+1. **一个专用 Chrome**：不另开新浏览器，直接用日常在用的 Chrome（独立登录目录），保住登录态，AI 随时能接管。
 2. **一次完整录制**：人在前面操作，jweaver 在后面记证据，关键节点由人点一下「关键节点」按钮。
 3. **一份可复现的脚本**：AI 先生成脚本初稿，再照着证据链重放确认，最后定稿脚本；脚本里保留随机等待、稳定定位和关键节点断言。
 
@@ -148,14 +148,14 @@ jweaver 把这两件事接起来：
 
 ```mermaid
 flowchart TD
-    A["① 你录一遍流程<br/>要紧处点「关键节点」"] --> B["② AI 生成脚本初稿"]
+    A["① 用户录一遍流程<br/>要紧处点「关键节点」"] --> B["② AI 生成脚本初稿"]
     B --> C["③ AI 重放验证<br/>逐个核对关键节点"]
     C --> D{"全部对上了吗？"}
     D -- "全过" --> Z["✅ 写好业务说明，交付脚本<br/>以后一条命令随时重放"]
     D -- "对不上" --> E["AI 读报告和两边截图"]
     E --> F{"能自己修好吗？"}
     F -- "能：验证新定位后再改" --> C
-    F -- "修不了 / 要你拍板的<br/>（不可逆动作先问再执行）" --> G["带着截图来问你<br/>回答写进脚本"]
+    F -- "修不了 / 需用户拍板的<br/>（不可逆动作先问再执行）" --> G["带截图询问用户<br/>回答写进脚本"]
     G --> C
 
     classDef you fill:#fdf1dc,stroke:#d97706,color:#3b2a0a
@@ -168,7 +168,7 @@ flowchart TD
     class Z ok
 ```
 
-四步：① 你录一遍流程（要紧处点「关键节点」标记）；② AI 生成脚本初稿；③ AI 重放验证，逐个核对关键节点；④ 对不上时，AI 读报告和截图，能修的自己修好再验，修不了或要你拍板的（不可逆动作）带着截图来问你，回答写进脚本。全过后写好业务说明、交付脚本，以后一条命令随时重放。重放会先关掉 jweaver 浏览器再重开，里面没保存的内容会丢。
+四步：① 用户录一遍流程（要紧处点「关键节点」标记）；② AI 生成脚本初稿；③ AI 重放验证，逐个核对关键节点；④ 对不上时，AI 读报告和截图，能修的自己修好再验，修不了或需用户拍板的（不可逆动作）带截图询问用户，回答写进脚本。全过后写好业务说明、交付脚本，以后一条命令随时重放。重放会先关掉 jweaver 浏览器再重开，里面没保存的内容会丢。
 
 ## 适用与不适用
 
@@ -180,7 +180,7 @@ flowchart TD
 
 ## 注意事项
 
-- **不可逆动作先确认**：`jw replay` 会把录下来的步骤用你真实的登录态再做一遍。流程里有提交、删除、付款、发送、运行任务这类动作时，跑之前先确认；不能执行的，把那一步从脚本末尾的 `STEPS` 清单里去掉。
+- **不可逆动作先确认**：`jw replay` 会把录下来的步骤用真实的登录态再做一遍。流程里有提交、删除、付款、发送、运行任务这类动作时，跑之前先确认；不能执行的，把那一步从脚本末尾的 `STEPS` 清单里去掉。
 - **重放会重启浏览器**：`jw replay` 先关掉 9821 上的浏览器再重开（见上文），里面没保存的内容会丢。
 
 ## 设计选择
