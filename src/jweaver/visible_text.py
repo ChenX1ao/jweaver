@@ -74,12 +74,3 @@ def is_key_text(text: str) -> bool:
     )
 
 
-__all__ = [
-    "LINE_MAX",
-    "LINE_MIN",
-    "MAX_LINES",
-    "VISIBLE_LINES_JS",
-    "is_key_text",
-    "is_volatile_text",
-    "visible_lines",
-]

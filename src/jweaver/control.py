@@ -81,4 +81,3 @@ async def serve(
     return server
 
 
-__all__ = ["ControlError", "send_command", "serve"]

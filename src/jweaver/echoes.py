@@ -245,4 +245,3 @@ def find_echoes(events: list[dict]) -> dict[int, str]:
     return echoes
 
 
-__all__ = ["find_echoes"]

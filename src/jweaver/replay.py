@@ -122,4 +122,3 @@ class Replay:
             raise ConfirmAborted(f"已在确认点停下：{message}")
 
 
-__all__ = ["ConfirmAborted", "DEFAULT_WAIT", "Replay"]

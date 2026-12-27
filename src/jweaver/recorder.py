@@ -137,4 +137,3 @@ def stop(cfg: Config, timeout: float = 90.0) -> dict:
         raise RecordError(str(e)) from e
 
 
-__all__ = ["RecordError", "active", "checkpoint", "start", "status", "stop"]

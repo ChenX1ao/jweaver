@@ -1059,11 +1059,3 @@ def generate_script(
     }
 
 
-__all__ = [
-    "Step",
-    "build_steps",
-    "checkpoint_key_texts",
-    "extract_snapshot_texts",
-    "generate_script",
-    "render_script",
-]

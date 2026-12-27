@@ -50,11 +50,3 @@ def default_chrome_user_data_dir() -> Path | None:
     return Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
 
 
-__all__ = [
-    "CHROME_APP",
-    "PlatformError",
-    "chrome_executable",
-    "default_chrome_user_data_dir",
-    "is_macos",
-    "launch_command",
-]

@@ -96,12 +96,3 @@ def find_process_using_data_dir(user_data_dir: str | Path) -> BrowserProcess | N
     return None
 
 
-__all__ = [
-    "BrowserProcess",
-    "chrome_processes",
-    "fetch",
-    "find_browser_process",
-    "find_process_using_data_dir",
-    "port_open",
-    "version",
-]

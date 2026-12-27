@@ -66,4 +66,3 @@ def install_skills(home: str | Path | None = None, agents: str | Sequence[str] =
     }
 
 
-__all__ = ["KNOWN_AGENTS", "SKILLS_SOURCE", "agent_target_root", "install_skills"]

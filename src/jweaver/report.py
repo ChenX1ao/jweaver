@@ -413,16 +413,3 @@ def render_html(manifest: dict, events: list[dict]) -> str:
     return "\n".join(out)
 
 
-__all__ = [
-    "EVENTS_FILE",
-    "MANIFEST_FILE",
-    "SCHEMA_VERSION",
-    "build_manifest",
-    "fmt_clock",
-    "fmt_elapsed",
-    "read_events",
-    "render_html",
-    "render_markdown",
-    "summarize",
-    "write_reports",
-]

@@ -132,12 +132,3 @@ def load_config(
     )
 
 
-__all__ = [
-    "CONFIG_FILENAME",
-    "CHROME_APP",
-    "Config",
-    "DEFAULT_PORT",
-    "default_home",
-    "load_config",
-    "read_config_file",
-]

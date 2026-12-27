@@ -301,16 +301,3 @@ def suggest_locators(event: dict) -> list[str]:
     return out[:5]
 
 
-__all__ = [
-    "Locator",
-    "clean_select_label",
-    "click_specs",
-    "element_name",
-    "is_positional",
-    "is_stable",
-    "is_stable_class",
-    "locator_candidates",
-    "stable_css",
-    "suggest_locators",
-    "unstable_clicks",
-]
