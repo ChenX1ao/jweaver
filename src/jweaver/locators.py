@@ -171,10 +171,6 @@ def _quote(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _css_string(value: str) -> str:
-    return json.dumps(value, ensure_ascii=False)
-
-
 def clean_select_label(label: str, text: object) -> str:
     options = " ".join(str(text or "").split())
     if not options:
@@ -186,7 +182,7 @@ def clean_select_label(label: str, text: object) -> str:
 
 
 def _attr_selector(attr: str, value: str) -> str:
-    return f"[{attr}={_css_string(value)}]"
+    return f"[{attr}={_quote(value)}]"
 
 
 def _accessible_name(el: dict) -> str:

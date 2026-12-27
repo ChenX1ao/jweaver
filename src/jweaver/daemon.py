@@ -88,6 +88,13 @@ def _highlight_box(rect: object) -> dict | None:
     }
 
 
+async def _safe_eval(page, script: str, arg=None) -> None:
+    try:
+        await page.evaluate(script, arg)
+    except Exception:
+        pass
+
+
 async def _screenshot_hidden(page, path: Path, timeout: float, highlight: dict | None = None) -> None:
     last: Exception | None = None
     for _ in range(3):
@@ -95,24 +102,13 @@ async def _screenshot_hidden(page, path: Path, timeout: float, highlight: dict |
             await page.evaluate(_UI_TOGGLE_JS, False)
             try:
                 if highlight:
-                    try:
-                        await page.evaluate(_HIGHLIGHT_JS, highlight)
-                    except Exception:
-                        pass
-                try:
-                    await asyncio.wait_for(page.screenshot(path=str(path)), timeout)
-                    return
-                finally:
-                    if highlight:
-                        try:
-                            await page.evaluate(_CLEAR_HIGHLIGHT_JS)
-                        except Exception:
-                            pass
+                    await _safe_eval(page, _HIGHLIGHT_JS, highlight)
+                await asyncio.wait_for(page.screenshot(path=str(path)), timeout)
+                return
             finally:
-                try:
-                    await page.evaluate(_UI_TOGGLE_JS, True)
-                except Exception:
-                    pass
+                if highlight:
+                    await _safe_eval(page, _CLEAR_HIGHLIGHT_JS)
+                await _safe_eval(page, _UI_TOGGLE_JS, True)
         except Exception as e:
             last = e
             await asyncio.sleep(0.2)
@@ -146,7 +142,6 @@ class RecorderDaemon:
         self.replied = asyncio.Event()
         self.result: dict = {}
         self._lock = asyncio.Lock()
-        self.step_screenshots = 0
 
 
     async def run(self, socket_path: Path, state_path: Path, state: dict) -> dict:
@@ -397,7 +392,6 @@ class RecorderDaemon:
         try:
             await asyncio.sleep(0.05)
             await _screenshot_hidden(page, shot_path, 5, highlight)
-            self.step_screenshots += 1
             screenshot = f"screenshots/{shot_path.name}"
         except Exception:
             pass

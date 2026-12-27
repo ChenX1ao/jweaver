@@ -319,16 +319,11 @@ def render_markdown(manifest: dict, events: list[dict]) -> str:
             "|---|---|---|---|---|---|",
         ]
     for seq, elapsed, page, _kind, action, detail, note, shot, dom in rows:
-        if has_notes:
-            lines.append(
-                f"| {seq} | {elapsed} | {_md(page)} | {_md(action)} | {_md(detail)} | "
-                f"{_md(note or '-')} | {_evidence_md(shot, dom)} |"
-            )
-        else:
-            lines.append(
-                f"| {seq} | {elapsed} | {_md(page)} | {_md(action)} | {_md(detail)} | "
-                f"{_evidence_md(shot, dom)} |"
-            )
+        note_cell = f"{_md(note or '-')} | " if has_notes else ""
+        lines.append(
+            f"| {seq} | {elapsed} | {_md(page)} | {_md(action)} | {_md(detail)} | "
+            f"{note_cell}{_evidence_md(shot, dom)} |"
+        )
     return "\n".join(lines) + "\n"
 
 

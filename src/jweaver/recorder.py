@@ -48,6 +48,15 @@ def _require_active(cfg: Config) -> dict:
     return current
 
 
+def _send(cfg: Config, current: dict, command: dict, timeout: float) -> dict:
+    try:
+        return send_command(
+            current["state"].get("socket") or cfg.socket_path, command, timeout=timeout
+        )
+    except ControlError as e:
+        raise RecordError(str(e)) from e
+
+
 def _tail(path: Path, lines: int = 8) -> str:
     try:
         return "\n".join(path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-lines:])
@@ -117,23 +126,15 @@ def status(cfg: Config) -> dict:
 
 def checkpoint(cfg: Config, label: str, note: str = "", page: str | None = None) -> dict:
     current = _require_active(cfg)
-    try:
-        return send_command(
-            current["state"].get("socket") or cfg.socket_path,
-            {"cmd": "checkpoint", "label": label, "note": note or "", "page": page},
-            timeout=40,
-        )
-    except ControlError as e:
-        raise RecordError(str(e)) from e
+    return _send(
+        cfg, current,
+        {"cmd": "checkpoint", "label": label, "note": note or "", "page": page},
+        40,
+    )
 
 
 def stop(cfg: Config, timeout: float = 90.0) -> dict:
     current = _require_active(cfg)
-    try:
-        return send_command(
-            current["state"].get("socket") or cfg.socket_path, {"cmd": "stop"}, timeout=timeout
-        )
-    except ControlError as e:
-        raise RecordError(str(e)) from e
+    return _send(cfg, current, {"cmd": "stop"}, timeout)
 
 
