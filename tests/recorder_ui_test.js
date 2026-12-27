@@ -260,18 +260,18 @@ pointer('pointerdown', startNode, 5, 5);
 pointer('pointerup', endNode, 5, 5);
 
 setTimeout(() => {
-  const pointerClicks = captured.slice(beforePointer).filter((event) => event.type === 'click');
-  const synthetic = pointerClicks.filter((event) => event.pointer === true);
-  if (synthetic.length !== 1) throw new Error('expected one synthetic click, got ' + JSON.stringify(synthetic));
-  if (byTestId(synthetic[0]) !== 'press-node') throw new Error('synthetic click target mismatch');
-  const normal = pointerClicks.filter((event) => event.pointer !== true && byTestId(event) === 'click-node');
-  if (normal.length !== 1) throw new Error('normal click was duplicated or missing: ' + JSON.stringify(normal));
-  for (const event of pointerClicks) {
-    const id = byTestId(event);
-    if (id === 'drag-node' || id === 'start-node' || id === 'end-node') {
-      throw new Error('drag selection was recorded: ' + JSON.stringify(event));
-    }
+  const byId = {};
+  for (const event of captured.slice(beforePointer).filter((event) => event.type === 'click')) {
+    (byId[byTestId(event)] ||= []).push(event);
   }
+  const syntheticIds = Object.keys(byId).filter((id) => byId[id].some((event) => event.pointer === true)).sort();
+  if (JSON.stringify(syntheticIds) !== JSON.stringify(['press-node', 'start-node'])) {
+    throw new Error('unexpected synthetic clicks: ' + JSON.stringify(byId));
+  }
+  if (byId['click-node'].length !== 1 || byId['click-node'][0].pointer === true) {
+    throw new Error('normal click was duplicated or missing: ' + JSON.stringify(byId['click-node']));
+  }
+  if (byId['drag-node'] || byId['end-node']) throw new Error('drag selection was recorded: ' + JSON.stringify(byId));
   console.log('POINTER_CLICK_OK');
 
   const beforeSelect = captured.length;
@@ -283,7 +283,7 @@ setTimeout(() => {
   setTimeout(() => {
     selectionText = '';
     const selected = captured.slice(beforeSelect).filter((event) => event.type === 'click' && byTestId(event) === 'select-node');
-    if (selected.length) throw new Error('selection press was recorded: ' + JSON.stringify(selected));
+    if (selected.length !== 1 || selected[0].pointer !== true) throw new Error('selection press was not recorded: ' + JSON.stringify(selected));
     console.log('POINTER_EVENTS ' + JSON.stringify(captured.slice(beforePointer).filter((event) => event.type === 'click').map((event) => ({
       seq: event.n, type: event.type, pointer: event.pointer, el: event.el, button: event.button, clicks: event.clicks,
     }))));

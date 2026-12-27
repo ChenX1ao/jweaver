@@ -60,12 +60,13 @@ def test_recorder_records_pointer_press_without_click(tmp_path: Path) -> None:
     line = next(item for item in result.stdout.splitlines() if item.startswith("POINTER_EVENTS "))
     events = json.loads(line[len("POINTER_EVENTS "):])
     synthetic = [event for event in events if event.get("pointer") is True]
-    assert len(synthetic) == 1
-    assert synthetic[0]["el"]["attrs"]["data-testid"] == "press-node"
-    assert synthetic[0]["button"] == 0 and synthetic[0]["clicks"] == 1
-    assert all(event.get("pointer") is not True for event in events if event["el"]["attrs"].get("data-testid") != "press-node")
+    assert sorted(event["el"]["attrs"]["data-testid"] for event in synthetic) == ["press-node", "select-node", "start-node"]
+    for event in synthetic:
+        assert event["button"] == 0 and event["clicks"] == 1
+    normal = [event for event in events if event.get("pointer") is not True]
+    assert [event["el"]["attrs"]["data-testid"] for event in normal] == ["click-node"]
     ids = {event["el"]["attrs"].get("data-testid") for event in events}
-    assert "drag-node" not in ids and "start-node" not in ids and "end-node" not in ids and "select-node" not in ids
+    assert "drag-node" not in ids and "end-node" not in ids
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 跑界面测试")

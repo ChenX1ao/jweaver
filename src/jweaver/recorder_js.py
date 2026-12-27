@@ -355,15 +355,12 @@ RECORDER_JS = r"""
     press = null;
     if (current.moved) return;
     if (Math.hypot(e.clientX - current.x, e.clientY - current.y) > 10) return;
-    const target = targetOf(e);
-    // 页面在 pointerdown 时重绘会把被按元素换掉；它已经不在文档里就不算拖动。
-    if (target !== current.el && current.el.isConnected) return;
     const wait = { el: current.el, x: current.x, y: current.y, clickSeen: false, data: current.data };
     waiting.push(wait);
     later(() => {
       const index = waiting.indexOf(wait);
       if (index >= 0) waiting.splice(index, 1);
-      if (!wait.clickSeen && !hasSelection()) report('click', wait.data);
+      if (!wait.clickSeen) report('click', wait.data);
     }, 0);
   }
   function onPressCancel() {
