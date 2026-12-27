@@ -4,7 +4,6 @@ import re
 
 LINE_MIN = 2
 LINE_MAX = 40
-MAX_LINES = 80
 
 VISIBLE_LINES_JS = r"""
 () => {
@@ -38,20 +37,6 @@ _DATE_TEXT = re.compile(
 )
 _NUMBER_TEXT = re.compile(r"[\d\s.,:%+\-]+")
 _DIGITS = re.compile(r"\d")
-
-
-def visible_lines(text: str) -> list[str]:
-    lines: list[str] = []
-    seen: set[str] = set()
-    for raw in str(text or "").splitlines():
-        line = raw.strip()
-        if not LINE_MIN <= len(line) <= LINE_MAX or line in seen:
-            continue
-        seen.add(line)
-        lines.append(line)
-        if len(lines) >= MAX_LINES:
-            break
-    return lines
 
 
 def is_volatile_text(text: str) -> bool:

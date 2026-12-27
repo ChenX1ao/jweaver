@@ -15,16 +15,7 @@ from jweaver.session import RecordingSession
 from jweaver.visible_text import (
     VISIBLE_LINES_JS,
     is_volatile_text,
-    visible_lines,
 )
-
-
-def test_visible_lines_filters_dedupes_and_caps() -> None:
-    text = "\n".join(["  欢迎使用  ", "a", "订单管理", "订单管理", "x" * 41] + [f"行{i}" for i in range(100)])
-    lines = visible_lines(text)
-    assert lines[:3] == ["欢迎使用", "订单管理", "行0"]
-    assert len(lines) == 80
-    assert "a" not in lines and "x" * 41 not in lines
 
 
 def test_is_volatile_text_excludes_dates_and_numbers() -> None:
