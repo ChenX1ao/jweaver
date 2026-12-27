@@ -14,6 +14,7 @@ from .locators import Locator, click_specs, element_name, is_positional
 DEFAULT_OUTPUT_NAME = "generated_script.py"
 _SKIPPED_KINDS = {"session_start", "session_end", "page_enter", "page_leave"}
 _ACTION_KINDS = {"click", "contextmenu", "input", "change", "enter", "escape", "submit", "paste", "popup", "scroll"}
+_URL_EVENTS = {"page_open", "page_enter", "navigation", "click", "contextmenu", "checkpoint"}
 
 
 @dataclass
@@ -125,14 +126,21 @@ def _spec_tuples(event: dict) -> list[tuple]:
 
 def _navigation_fallbacks(events: list[dict]) -> dict[int, str]:
     fallbacks: dict[int, str] = {}
+    last_urls: dict[str, str] = {}
     for index, event in enumerate(events):
-        if event.get("type") not in ("click", "contextmenu"):
-            continue
         page = str(event.get("page") or "")
+        kind = event.get("type")
         click_url = str(event.get("url") or "")
+        previous_url = last_urls.get(page, "")
+        if page and click_url and kind in _URL_EVENTS:
+            last_urls[page] = click_url
+        if kind not in ("click", "contextmenu"):
+            continue
         click_t = event.get("t")
         if not isinstance(click_t, int):
             continue
+        if _is_page_url(click_url) and previous_url and click_url != previous_url:
+            fallbacks[int(event.get("seq", 0))] = click_url
         for later in events[index + 1:]:
             if later.get("type") in ("click", "contextmenu"):
                 break

@@ -165,6 +165,48 @@ def test_generate_script_adds_fallback_for_click_that_navigates(tmp_path: Path) 
     assert "直接打开跳转后的地址" not in step_3
 
 
+def test_generate_script_fallback_when_click_url_already_changed(tmp_path: Path) -> None:
+    changed = RecordingSession(tmp_path / "changed", port=9821)
+    changed.emit("session_start", port=9821, t=1_000)
+    changed.emit("page_open", page="p1", url="chrome://new-tab-page/", title="新标签页", t=1_100)
+    changed.emit(
+        "click",
+        page="p1",
+        url="https://system.example/home",
+        el={"tag": "a", "role": "link", "text": "快捷方式", "attrs": {}},
+        t=1_200,
+    )
+    changed.close()
+
+    result = generate_script(changed.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    compile(code, "x", "exec")
+    steps, _, _ = build_steps(report.read_events(changed.dir), "https://system.example/home")
+    assert steps[1].fallback_url == "https://system.example/home"
+    assert "# 点击后页面会跳转；目标找不到时直接打开 https://system.example/home" in code
+    step_2 = code[code.index("def step_02"):code.index("STEPS = [")]
+    assert "直接打开跳转后的地址" in step_2
+    assert "page.goto('https://system.example/home'" in step_2
+
+    same = RecordingSession(tmp_path / "same", port=9821)
+    same.emit("session_start", port=9821, t=1_000)
+    same.emit("page_open", page="p1", url="http://127.0.0.1:8000/", title="实验页", t=1_100)
+    same.emit(
+        "click",
+        page="p1",
+        url="http://127.0.0.1:8000/",
+        el={"tag": "a", "role": "link", "text": "快捷方式", "attrs": {}},
+        t=1_200,
+    )
+    same.close()
+
+    result = generate_script(same.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert "直接打开跳转后的地址" not in code
+    steps, _, _ = build_steps(report.read_events(same.dir), "http://127.0.0.1:8000/")
+    assert all(not step.fallback_url for step in steps)
+
+
 def test_generate_script_navigation_fallback_conditions(tmp_path: Path) -> None:
     def session_with(name: str, nav_t: int, nav_url: str, nav_page: str = "p1") -> RecordingSession:
         session = RecordingSession(tmp_path / name, port=9821)
