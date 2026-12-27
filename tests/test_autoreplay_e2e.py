@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from jweaver import autoreplay, browser, cdp, recorder
+from jweaver import browser, cdp, recorder
 from jweaver.config import Config
 from jweaver.platform import chrome_executable
 from jweaver.scriptgen import generate_script
@@ -194,7 +194,7 @@ def test_replay_passes_and_reports_side_by_side(replay_server: str, headless_env
     assert "checkpoints/checkpoint_01" not in markdown
 
 
-def test_replay_repairs_a_slow_target(replay_server: str, headless_env: Config) -> None:
+def test_replay_retries_a_slow_target_once(replay_server: str, headless_env: Config) -> None:
     session_dir = _record(headless_env, replay_server + "?mode=record")
     _rewrite(session_dir, "slow", timeout_ms=700)
     result = _replay(headless_env.home, headless_env.port, session_dir)
@@ -202,47 +202,38 @@ def test_replay_repairs_a_slow_target(replay_server: str, headless_env: Config) 
     data, report_json, markdown = _report(result)
     assert data["all_passed"] is True
     click = _click_step(report_json)
-    assert click["result"] == "修复"
-    assert click["repair"] == autoreplay.REPAIR_STABLE
-    assert any(item["method"] == autoreplay.REPAIR_STABLE and item["ok"] for item in click["repairs"])
-    assert autoreplay.REPAIR_STABLE in markdown
+    assert click["result"] == "通过"
+    assert click["retry_count"] == 1
+    assert "自动重试 1 次" in markdown
 
 
 def test_replay_stops_when_target_never_appears(replay_server: str, headless_env: Config) -> None:
     session_dir = _record(headless_env, replay_server + "?mode=record")
     _rewrite(session_dir, "never", timeout_ms=200)
+    started = time.monotonic()
     result = _replay(headless_env.home, headless_env.port, session_dir)
+    elapsed_ms = int((time.monotonic() - started) * 1000)
     assert result.returncode == 1, result.stdout + result.stderr
     data, report_json, markdown = _report(result)
     assert data["all_passed"] is False
-    assert data["checkpoints_passed"] == 1 and data["checkpoints_total"] == 2
+    assert data["checkpoints_passed"] == 1 and data["checkpoints_total"] == 1
     click = _click_step(report_json)
-    assert click["result"] == "跳过" and click["skip_validated"] is False
-    assert [item["method"] for item in click["repairs"]] == [
-        autoreplay.REPAIR_STABLE, autoreplay.REPAIR_RESTORE, autoreplay.REPAIR_SKIP
-    ]
-    assert all(not item["ok"] for item in click["repairs"][:2])
+    assert click["result"] == "失败" and click["retry_count"] == 1
     failed = report_json["failed_step"]
-    assert failed["kind"] == "checkpoint"
-    assert failed["recorded_screenshot"].startswith("screenshots/checkpoint_")
+    assert failed["kind"] == "action"
+    assert failed["number"] == click["number"]
+    assert "开始处理" in failed["step_name"]
+    assert failed["retry_count"] == 1
+    assert failed["recorded_screenshot"].startswith("screenshots/step_")
     assert failed["failure_screenshot"]
     assert failed["recorded_dom"]
     assert "## 失败步骤" in markdown
-    assert "试过的修法" in markdown and autoreplay.REPAIR_STABLE in markdown
+    assert "已自动重试 1 次，仍失败" in markdown
+    assert "已自动重试 1 次，仍失败" in result.stdout
     assert "../../screenshots/step_" in markdown and "failure_" in markdown
     assert "../../dom/step_" in markdown
-
-
-def test_replay_skip_holds_when_next_checkpoint_passes(replay_server: str, headless_env: Config) -> None:
-    session_dir = _record(headless_env, replay_server + "?mode=record")
-    _rewrite(session_dir, "skip", timeout_ms=200)
-    result = _replay(headless_env.home, headless_env.port, session_dir)
-    assert result.returncode == 0, result.stdout + result.stderr
-    data, report_json, markdown = _report(result)
-    assert data["all_passed"] is True
-    click = _click_step(report_json)
-    assert click["result"] == "跳过" and click["skip_validated"] is True
-    assert "跳过" in markdown
+    assert elapsed_ms < 10_000
+    print(f"NEVER_TARGET_ELAPSED_MS={elapsed_ms} DURATION_MS={data['duration_ms']}")
 
 
 def test_replay_restarts_an_isolated_browser(replay_server: str, headless_env: Config) -> None:
@@ -270,7 +261,7 @@ def test_replay_restarts_an_isolated_browser(replay_server: str, headless_env: C
 def test_replay_stops_at_the_total_time_limit(replay_server: str, headless_env: Config) -> None:
     session_dir = _record(headless_env, replay_server + "?mode=record")
     _rewrite(session_dir, "never", timeout_ms=200)
-    result = _replay(headless_env.home, headless_env.port, session_dir, time_limit=0.02)
+    result = _replay(headless_env.home, headless_env.port, session_dir, time_limit=0.001)
     assert result.returncode == 1, result.stdout + result.stderr
     data = _stdout_json(result.stdout)
     assert data["time_limit_exceeded"] is True

@@ -47,7 +47,7 @@ def _parser() -> argparse.ArgumentParser:
     generate.add_argument("--wait-max", type=float, default=1.8, help="每步随机等待上限（秒）")
     generate.add_argument("--headless", action="store_true", help="脚本自己启动浏览器时使用无头模式")
 
-    replay = sub.add_parser("replay", help="重放录制：重启浏览器、按关键节点核对、失败时逐步试修法")
+    replay = sub.add_parser("replay", help="重放录制：重启浏览器、按关键节点核对、失败时重试一次")
     replay.add_argument("session_dir", help="`jw record stop` 返回的 session_dir")
     replay.add_argument("--no-restart", action="store_true", help="不重启浏览器，直接开一个新标签页重放")
     replay.add_argument("--human-wait", action="store_true", help="保留脚本里的随机等待（默认关掉，验证更快）")

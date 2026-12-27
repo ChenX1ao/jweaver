@@ -137,7 +137,7 @@ class _Page:
             return self.lines
         return None
 
-    def screenshot(self, path=None) -> None:
+    def screenshot(self, path=None, **kwargs) -> None:
         self.screenshot_calls.append(path)
 
     def goto(self, url, **kwargs):
@@ -225,67 +225,7 @@ def test_open_main_page_uses_first_tab_after_restart(tmp_path: Path) -> None:
     assert first.goto_calls[0][0] == "https://x.test/"
 
 
-def test_repair_skip_allows_one_step_between_checkpoints(tmp_path: Path) -> None:
-    runner = _runner(tmp_path)
-    runner.steps_meta = [Step("open", "打开", "p1"), Step("click", "点击", "p1"), Step("checkpoint", "节点", "p1", checkpoint=True)]
-    assert runner.repair_skip(2) == {
-        "method": autoreplay.REPAIR_SKIP, "tried": True, "ok": True, "detail": "",
-    }
-    runner.skips_since_checkpoint = 1
-    denied = runner.repair_skip(2)
-    assert denied["ok"] is False and "最多跳过一步" in denied["detail"]
-    runner.skips_since_checkpoint = 0
-    runner.steps_meta = [Step("open", "打开", "p1"), Step("click", "点击", "p1")]
-    denied = runner.repair_skip(2)
-    assert denied["ok"] is False and "没有关键节点" in denied["detail"]
-
-
-def test_repair_restore_fails_when_key_texts_do_not_match(tmp_path: Path) -> None:
-    runner = _runner(tmp_path)
-    page = _Page(lines=["其它内容"])
-    runner.pages["p1"] = page
-    runner.module = SimpleNamespace(
-        TIMEOUT_MS=1000,
-        settle=lambda page, url, title: None,
-    )
-    runner.last_checkpoint = {
-        "actual_url": "https://x.test/home",
-        "expected_url": "https://x.test/home",
-        "expected_title": "首页",
-        "texts": ["订单管理"],
-    }
-    result = runner.repair_restore(lambda pages, context: None, SimpleNamespace(page="p1"))
-    assert result["tried"] is True and result["ok"] is False
-    assert result["detail"] == "关键文字对不上"
-    assert page.goto_calls[0][0] == "https://x.test/home"
-
-
-def test_repair_restore_retries_when_key_texts_match(tmp_path: Path) -> None:
-    runner = _runner(tmp_path)
-    page = _Page(url="https://x.test/home", title="首页", lines=["订单管理"])
-    runner.pages["p1"] = page
-    calls = []
-
-    def step(pages, context):
-        calls.append("step")
-
-    runner.module = SimpleNamespace(
-        TIMEOUT_MS=1000,
-        DIALOG_ERRORS=[],
-        DIALOG_PAGE=None,
-        settle=lambda page, url, title: None,
-    )
-    runner.last_checkpoint = {
-        "actual_url": "https://x.test/home",
-        "expected_url": "https://x.test/home",
-        "expected_title": "首页",
-        "texts": ["订单管理"],
-    }
-    result = runner.repair_restore(step, SimpleNamespace(page="p1"))
-    assert result["ok"] is True and calls == ["step"]
-
-
-def test_repair_stable_triples_timeout_and_restores_it(tmp_path: Path) -> None:
+def test_retry_action_triples_timeout_and_restores_it(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
     runner.base_timeout = 1_000
     seen = []
@@ -295,10 +235,33 @@ def test_repair_stable_triples_timeout_and_restores_it(tmp_path: Path) -> None:
         raise RuntimeError("还没出现")
 
     runner.module = SimpleNamespace(TIMEOUT_MS=1_000, DIALOG_ERRORS=[], DIALOG_PAGE=None)
-    result = runner.repair_stable(step)
+    result = runner.retry_action(step)
     assert seen == [3_000]
     assert runner.module.TIMEOUT_MS == 1_000
-    assert result["ok"] is False and "还没出现" in result["detail"]
+    assert "还没出现" in result
+
+
+def test_run_action_step_retries_once_and_stops(tmp_path: Path) -> None:
+    runner = _runner(tmp_path)
+    runner.base_timeout = 1_000
+    runner.selector_timeout = 1_000
+    runner.pages["p1"] = _Page()
+    calls = []
+
+    def step(pages, context):
+        calls.append("step")
+        raise RuntimeError("元素未出现")
+
+    runner.module = SimpleNamespace(
+        TIMEOUT_MS=1_000, DIALOG_SEEN=[], DIALOG_ERRORS=[], DIALOG_PAGE=None
+    )
+    meta = Step("click", "点击", "p1")
+    assert runner.run_action_step(1, "点击", step, "", meta, time.monotonic() + 10) is False
+    assert calls == ["step", "step"]
+    assert runner.steps[0]["result"] == "失败"
+    assert runner.steps[0]["retry_count"] == 1
+    assert runner.failed_step["retry_count"] == 1
+    assert runner.failed_step["failure_screenshot"]
 
 
 def test_restart_browser_closes_waits_and_relaunches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -393,14 +356,12 @@ def test_report_markdown_has_side_by_side_shots_and_failure_material(tmp_path: P
             "recorded_screenshot": "screenshots/step_0003_click.png",
             "failure_screenshot": "failure_03.png",
             "recorded_dom": "dom/step_0003_click.html",
-            "repairs": [
-                {"method": autoreplay.REPAIR_STABLE, "tried": True, "ok": False, "detail": "元素未出现"},
-                {"method": autoreplay.REPAIR_RESTORE, "tried": False, "ok": False, "detail": "没有上一个关键节点"},
-            ],
+            "step_name": "点击「提交」",
+            "retry_count": 1,
         },
         "steps": [
-            {"number": 1, "title": "打开起始页", "result": "通过", "duration_ms": 10, "repair": "", "skip_validated": None, "recorded_screenshot": "", "url_changes": [], "new_pages": [], "dialogs": 0, "error": ""},
-            {"number": 3, "title": "点击「提交」", "result": "失败", "duration_ms": 20, "repair": "", "skip_validated": None, "recorded_screenshot": "screenshots/step_0003_click.png", "url_changes": [], "new_pages": [], "dialogs": 0, "error": "RuntimeError: 元素未出现"},
+            {"number": 1, "title": "打开起始页", "result": "通过", "duration_ms": 10, "retry_count": 0, "step_name": "打开起始页", "recorded_screenshot": "", "url_changes": [], "new_pages": [], "dialogs": 0, "error": ""},
+            {"number": 3, "title": "点击「提交」", "result": "失败", "duration_ms": 20, "retry_count": 1, "step_name": "点击「提交」", "recorded_screenshot": "screenshots/step_0003_click.png", "url_changes": [], "new_pages": [], "dialogs": 0, "error": "RuntimeError: 元素未出现"},
         ],
         "checkpoints": [
             {
@@ -417,7 +378,7 @@ def test_report_markdown_has_side_by_side_shots_and_failure_material(tmp_path: P
     assert "| 录制 | 重放 |" in text
     assert "../../screenshots/checkpoint_01_完成.png" in text
     assert "## 失败步骤" in text and "step_03" in text
-    assert "试过的修法" in text and autoreplay.REPAIR_STABLE in text
+    assert "已自动重试 1 次，仍失败" in text
     assert "../../dom/step_0003_click.html" in text
     assert "../../screenshots/step_0003_click.png" in text and "failure_03.png" in text
 

@@ -30,10 +30,9 @@
     const result = document.getElementById('result');
     if (mode === 'slow') {
       setTimeout(() => go.classList.remove('hidden'), 2500);
-    } else if (mode !== 'never' && mode !== 'skip') {
+    } else if (mode !== 'never') {
       go.classList.remove('hidden');
     }
-    if (mode === 'skip') result.classList.remove('hidden');
     go.addEventListener('click', () => result.classList.remove('hidden'));
   </script>
 </body>
