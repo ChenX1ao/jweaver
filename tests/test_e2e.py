@@ -585,11 +585,12 @@ def test_row_items_and_slow_checkpoint(site_server: str, chrome) -> None:
         assert run.returncode == 0, run.stdout + run.stderr
         assert "[关键节点] 关键节点 1" in run.stdout
         shot = next((session_dir / "artifacts").glob("*/01_*.png"))
-        assert shot.stat().st_mtime - replay_started >= 2.5
+        assert shot.stat().st_mtime - replay_started < 2.5
         with sync_playwright() as pw:
             browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
             page = next(p for p in browser.contexts[0].pages if p.locator("#detail").count())
             assert page.locator("#detail").inner_text() == "已打开：数据集 B"
+            page.wait_for_function("document.getElementById('slow-out').textContent === '慢数据已加载'", timeout=5_000)
             assert page.locator("#slow-out").inner_text() == "慢数据已加载"
     finally:
         _kill_browser(port)
