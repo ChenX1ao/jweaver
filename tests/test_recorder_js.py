@@ -44,6 +44,28 @@ def test_checkpoint_button_click_sends_checkpoint_and_hides_ui(tmp_path: Path) -
     assert "CHECKPOINT_OK" in result.stdout
     assert "NO_CLICK_EVENT" in result.stdout
     assert "UI_HIDDEN" in result.stdout
+    assert "POINTER_CLICK_OK" in result.stdout
+    assert "POINTER_SELECTION_OK" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 跑界面测试")
+def test_recorder_records_pointer_press_without_click(tmp_path: Path) -> None:
+    import json
+
+    script = tmp_path / "recorder.js"
+    script.write_text(RECORDER_JS, encoding="utf-8")
+    harness = Path(__file__).with_name("recorder_ui_test.js")
+    result = subprocess.run(["node", str(harness), str(script)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    line = next(item for item in result.stdout.splitlines() if item.startswith("POINTER_EVENTS "))
+    events = json.loads(line[len("POINTER_EVENTS "):])
+    synthetic = [event for event in events if event.get("pointer") is True]
+    assert len(synthetic) == 1
+    assert synthetic[0]["el"]["attrs"]["data-testid"] == "press-node"
+    assert synthetic[0]["button"] == 0 and synthetic[0]["clicks"] == 1
+    assert all(event.get("pointer") is not True for event in events if event["el"]["attrs"].get("data-testid") != "press-node")
+    ids = {event["el"]["attrs"].get("data-testid") for event in events}
+    assert "drag-node" not in ids and "start-node" not in ids and "end-node" not in ids and "select-node" not in ids
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 跑界面测试")

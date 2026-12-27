@@ -14,6 +14,10 @@ from pathlib import Path
 
 import pytest
 
+from jweaver import recorder
+from jweaver.config import Config
+from jweaver.scriptgen import generate_script
+
 pytestmark = pytest.mark.skipif(
     os.environ.get("JWEAVER_E2E") != "1",
     reason="需要真实 Chrome；设置 JWEAVER_E2E=1 才运行",
@@ -594,6 +598,112 @@ def test_row_items_and_slow_checkpoint(site_server: str, chrome) -> None:
             page = next(p for p in browser.contexts[0].pages if p.locator("#detail").count())
             assert page.locator("#detail").inner_text() == "已打开：数据集 B"
             assert page.locator("#slow-out").inner_text() == "慢数据已加载"
+    finally:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        time.sleep(0.8)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _run_pointer_fallback_flow(cfg: Config, site_server: str, port: int) -> None:
+    started = recorder.start(cfg, name="pointer")
+    assert started["started"] is True
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            context = browser.contexts[0]
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(site_server)
+            page.wait_for_selector("#task-node")
+            page.click("#task-node")
+            page.wait_for_function("document.getElementById('task-out').textContent === '任务已打开'")
+            page.wait_for_timeout(200)
+            page.wait_for_selector("#entry")
+            page.click("#entry")
+            page.wait_for_selector("#btn2")
+            page.wait_for_timeout(300)
+
+        stopped = recorder.stop(cfg)
+        session_dir = Path(stopped["session_dir"])
+        events = _events(session_dir)
+        pointer_click = next(
+            event for event in events if event["type"] == "click" and event.get("pointer") is True
+        )
+        assert (pointer_click.get("el") or {}).get("id") == "task-node"
+        entry_click = next(
+            event
+            for event in events
+            if event["type"] == "click" and (event.get("el") or {}).get("id") == "entry"
+        )
+        assert "pointer" not in entry_click
+        navigation = next(
+            event for event in events if event["type"] == "navigation" and event["url"].endswith("next.html")
+        )
+        assert 0 <= navigation["t"] - entry_click["t"] <= 5_000
+
+        generated = generate_script(
+            session_dir,
+            cdp_endpoint=f"http://127.0.0.1:{port}",
+            wait_min=0.05,
+            wait_max=0.15,
+        )
+        code = Path(generated["script"]).read_text(encoding="utf-8")
+        assert "# 步骤 2：点击「打开任务」" in code
+        assert "# 步骤 3：点击「完整名称的入口」" in code
+        assert "# 点击后页面会跳转；目标找不到时直接打开" in code
+        step_3 = code[code.index("def step_03"):code.index("STEPS = [")]
+        assert "直接打开跳转后的地址" in step_3
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            for page in list(browser.contexts[0].pages):
+                page.close()
+
+        run = subprocess.run(
+            [sys.executable, str(generated["script"])],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            encoding="utf-8",
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "直接打开跳转后的地址" in run.stdout
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            page = next(p for p in browser.contexts[0].pages if p.url.endswith("next.html"))
+            assert page.title() == "第二页"
+            assert page.locator("#btn2").count() == 1
+    finally:
+        try:
+            recorder.stop(cfg)
+        except Exception:
+            pass
+
+
+def test_pointer_press_and_navigation_fallback_headless(site_server: str, headless_chrome) -> None:
+    home = Path(tempfile.mkdtemp(prefix="jweaver-e2e-"))
+    cfg = Config(home=home, port=headless_chrome.port, user_data_dir=headless_chrome.profile)
+    try:
+        _run_pointer_fallback_flow(cfg, site_server, headless_chrome.port)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def test_pointer_press_and_navigation_fallback_headed(site_server: str, chrome) -> None:
+    home, port = chrome
+    launched = _cli(home, port, "launch", site_server)
+    assert launched["ready"]
+    pid = launched["pid"]
+    cfg = Config(home=home, port=port, user_data_dir=home / "chrome-profile")
+    try:
+        _run_pointer_fallback_flow(cfg, site_server, port)
     finally:
         try:
             os.kill(pid, signal.SIGTERM)

@@ -144,7 +144,7 @@ def test_confirm_gate_blocks_unattended_runs(tmp_path: Path, monkeypatch: pytest
 
 
 def test_replay_watches_dialogs_without_answering(headless_chrome, tmp_path: Path, capsys) -> None:
-    port = headless_chrome
+    port = headless_chrome.port
     with replay.Replay(Config(home=tmp_path, port=port), run_dir=tmp_path / "run") as tool:
         page = tool.page
         page.set_content("<button id='b'>go</button>")

@@ -53,7 +53,7 @@ description: 接管用户日常使用的 Chrome（独立登录态，CDP 端口�
 | `jw status` | 是否在运行、版本、CDP endpoint、是否被别的浏览器占用 |
 | `jw launch [网址]` | 启动或复用 jweaver 浏览器 |
 | `jw record start/status/checkpoint/stop` | 录制（详见 `jweaver-record`） |
-| `jw generate <session_dir>` | 把录制生成可独立运行的 Playwright 脚本；列表里的点击会带上所在条目，步骤名和定位都限定到那一行；输出里的 `unstable_steps` 是定位不稳、只能按页面位置查找的步骤，要先换成稳定定位 |
+| `jw generate <session_dir>` | 把录制生成可独立运行的 Playwright 脚本；列表里的点击会带上所在条目，步骤名和定位都限定到那一行；点击后跳转的步骤在目标找不到时会直接打开录制时跳转后的地址；输出里的 `unstable_steps` 是定位不稳、只能按页面位置查找的步骤，要先换成稳定定位 |
 | `jw skills install --agent all` | 安装内置技能 |
 | `jw config` | 查看生效的配置 |
 

@@ -308,8 +308,76 @@ RECORDER_JS = r"""
     const el = targetOf(e);
     return !!(el && el.closest && el.closest('#' + UI_ID));
   }
+  function hasSelection() {
+    try {
+      const sel = window.getSelection ? window.getSelection() : null;
+      return !!(sel && (sel.isCollapsed === false || String(sel)));
+    } catch (e) { return false; }
+  }
+
+  let press = null;
+  const waiting = [];
+
+  function onPressDown(e) {
+    if (!J.active) return;
+    if (e.button !== 0 || e.isPrimary === false) return;
+    press = null;
+    if (isUiEvent(e)) return;
+    flushAll();
+    const target = targetOf(e);
+    press = {
+      id: e.pointerId,
+      el: target,
+      x: e.clientX || 0,
+      y: e.clientY || 0,
+      moved: false,
+      data: {
+        t: Date.now(),
+        el: describe(target),
+        owner: ownerOf(target),
+        item: itemOf(target),
+        button: e.button,
+        clicks: e.detail || 1,
+        mods: [e.altKey && 'alt', e.ctrlKey && 'ctrl', e.metaKey && 'meta', e.shiftKey && 'shift']
+          .filter(Boolean),
+        trusted: e.isTrusted,
+        pointer: true,
+      },
+    };
+  }
+  function onPressMove(e) {
+    if (!press || e.pointerId !== press.id) return;
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) press.moved = true;
+  }
+  function onPressUp(e) {
+    if (!press || e.pointerId !== press.id) return;
+    const current = press;
+    press = null;
+    if (current.moved) return;
+    if (Math.hypot(e.clientX - current.x, e.clientY - current.y) > 10) return;
+    const target = targetOf(e);
+    // 页面在 pointerdown 时重绘会把被按元素换掉；它已经不在文档里就不算拖动。
+    if (target !== current.el && current.el.isConnected) return;
+    const wait = { el: current.el, x: current.x, y: current.y, clickSeen: false, data: current.data };
+    waiting.push(wait);
+    later(() => {
+      const index = waiting.indexOf(wait);
+      if (index >= 0) waiting.splice(index, 1);
+      if (!wait.clickSeen && !hasSelection()) report('click', wait.data);
+    }, 0);
+  }
+  function onPressCancel() {
+    press = null;
+  }
+
   function onPointer(e, type) {
     if (!J.active) return;
+    if (type === 'click' && e.button === 0) {
+      const target = targetOf(e);
+      for (const wait of waiting) {
+        if (wait.el === target || Math.hypot(e.clientX - wait.x, e.clientY - wait.y) <= 10) wait.clickSeen = true;
+      }
+    }
     if (isUiEvent(e)) return;
     flushAll();
     const target = targetOf(e);
@@ -446,6 +514,10 @@ RECORDER_JS = r"""
     if (box) box.style.display = show ? 'flex' : 'none';
   };
 
+  on(document, 'pointerdown', onPressDown, true);
+  on(document, 'pointermove', onPressMove, true);
+  on(document, 'pointerup', onPressUp, true);
+  on(document, 'pointercancel', onPressCancel, true);
   on(document, 'click', (e) => onPointer(e, 'click'), true);
   on(document, 'auxclick', (e) => onPointer(e, 'click'), true);
   on(document, 'contextmenu', (e) => onPointer(e, 'contextmenu'), true);

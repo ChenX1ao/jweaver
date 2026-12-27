@@ -50,6 +50,7 @@ description: 录制用户在 Chrome 里的网页操作并生成证据链，再�
 - `locators`：已按稳定程度排好的 Playwright 定位建议，优先用第 1 条。
 - `value` + `masked: true`：密码已打码。脚本里用环境变量或运行时向用户索取。
 - `trusted: false`：网页脚本自己改的值（如日期控件回填），复现时要靠「选日期」这个动作得到它。
+- `pointer: true`：浏览器没有发出 `click`，这条点击是 `pointerdown` + `pointerup` 之后补记的；复现时按普通点击处理。
 - `frame`：操作发生在内嵌框架里，复现时先 `page.frame(url=...)` / `page.frame_locator(...)`。
 - `page`：标签页编号；换了编号说明用户切到了另一个标签页。
 
@@ -66,6 +67,7 @@ jw generate <session_dir>
 - 先打开脚本看顶部配置块：`BASE_URL` 是否正确、`TIMEOUT_MS` 是否够、随机等待范围、`DIALOGS` 弹窗清单、`SECRET_ENV` 需要哪些环境变量。
 - `jw generate` 输出里的 `unstable_steps` 列出了只能按页面位置（XPath 或不稳定的 class）查找的步骤编号，有文字、占位提示、role、label、title、testid、data-* 或稳定 id/class 可用的步骤不在其中，脚本里这些步骤上方有一行「⚠ 定位不稳」；回放前优先把它们换成稳定定位（role+名称、aria-label、title、`data-testid`、稳定的 id），再跑。
 - 列表里的点击会记下所在的条目（`tr`、`li`、`[role=row]` 等）：步骤名是「在「某一行」这一行点击「…」」，定位先限定在这一行里再找文字，所以同名文字不会点错行。
+- 点击后页面跳转的步骤先照原样点击；目标在超时时间内找不到时，直接打开录制时跳转后的地址并打印一行说明，步骤上方的注释会写明这个退路。
 - 运行：`python <session_dir>/generated_script.py`。每一步会打印「步骤 N」；关键节点先等 URL/标题对上（最多 `TIMEOUT_MS`），再尽量等网络空闲（最多 5 秒）后截图核对；失败会截图并以非零退出。
 - 弹窗照录制时的选择回放：`DIALOGS` 按顺序记录每个弹窗的类型、内容、确定/取消和 prompt 输入；遇到录制里没有的弹窗会打印类型和内容、截图、取消该弹窗并以非零退出。要改选择就直接改 `DIALOGS`。
 - 把 `CDP_ENDPOINT` 改成空字符串，脚本会自己启动浏览器（此时 `HEADLESS` 才生效）。

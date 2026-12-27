@@ -26,6 +26,7 @@ class Step:
     unstable: bool = False
     seq: int = 0
     t: int = 0
+    fallback_url: str = ""
 
 
 def _is_page_url(url: str) -> bool:
@@ -122,22 +123,64 @@ def _spec_tuples(event: dict) -> list[tuple]:
     ]
 
 
+def _navigation_fallbacks(events: list[dict]) -> dict[int, str]:
+    fallbacks: dict[int, str] = {}
+    for index, event in enumerate(events):
+        if event.get("type") not in ("click", "contextmenu"):
+            continue
+        page = str(event.get("page") or "")
+        click_url = str(event.get("url") or "")
+        click_t = event.get("t")
+        if not isinstance(click_t, int):
+            continue
+        for later in events[index + 1:]:
+            if later.get("type") in ("click", "contextmenu"):
+                break
+            if later.get("type") != "navigation" or str(later.get("page") or "") != page:
+                continue
+            nav_t = later.get("t")
+            if not isinstance(nav_t, int) or nav_t - click_t > 5_000:
+                break
+            if nav_t < click_t:
+                continue
+            url = str(later.get("url") or "")
+            if _is_page_url(url) and url != click_url:
+                fallbacks[int(event.get("seq", 0))] = url
+            break
+    return fallbacks
+
+
 def _page_line(page_id: str, url: str = "") -> str:
     if url:
         return f'    page = ensure_page(pages, context, {page_id!r}, {url!r})'
     return f'    page = ensure_page(pages, context, {page_id!r})'
 
 
-def _click_lines(event: dict, page_id: str) -> list[str]:
+def _wait_lines(specs: list[tuple], indent: str) -> list[str]:
+    lines = [f"{indent}target = wait_for_selector(page, ["]
+    for spec in specs:
+        lines.append(f"{indent}    {spec!r},")
+    lines.append(f"{indent}])")
+    return lines
+
+
+def _click_lines(event: dict, page_id: str, fallback_url: str = "") -> list[str]:
     lines = [_page_line(page_id)]
     if is_positional(_specs(event)):
         lines.append("    # ⚠ 定位不稳：只能按页面位置查找，页面结构一变就失效，建议换成稳定定位")
     specs = _spec_tuples(event)
     if specs:
-        lines.append("    target = wait_for_selector(page, [")
-        for spec in specs:
-            lines.append(f"        {spec!r},")
-        lines.append("    ])")
+        if fallback_url:
+            lines.append("    try:")
+            lines.extend(_wait_lines(specs, "        "))
+            lines.append("    except Exception:")
+            message = f"未找到「{_event_name(event)}」，直接打开跳转后的地址：{fallback_url}"
+            lines.append(f"        print({message!r})")
+            lines.append(f"        page.goto({fallback_url!r}, wait_until=\"domcontentloaded\", timeout=TIMEOUT_MS)")
+            lines.append("        human_wait(page)")
+            lines.append("        return")
+        else:
+            lines.extend(_wait_lines(specs, "    "))
         lines.append("    human_wait(page)")
         if event.get("type") == "contextmenu":
             lines.append('    target.click(button="right")')
@@ -215,6 +258,7 @@ def _key_lines(event: dict, page_id: str, key: str) -> list[str]:
 
 def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str, int], dict[str, str]]:
     echoes = find_echoes(events)
+    fallbacks = _navigation_fallbacks(events)
     steps: list[Step] = [
         Step(
             "open",
@@ -295,7 +339,15 @@ def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str
             ], checkpoint=True))
             continue
         if kind in ("click", "contextmenu"):
-            add(Step(kind, _title(event), page_id, _click_lines(event, page_id), unstable=is_positional(_specs(event))))
+            fallback = fallbacks.get(int(event.get("seq", 0)), "") if _specs(event) else ""
+            add(Step(
+                kind,
+                _title(event),
+                page_id,
+                _click_lines(event, page_id, fallback),
+                unstable=is_positional(_specs(event)),
+                fallback_url=fallback,
+            ))
             last_action_ms = event.get("t")
             continue
         if kind == "input":
@@ -705,6 +757,8 @@ def render_script(
         comment = f"    # 步骤 {index}：{step.title}  (seq={step.seq}, {report.fmt_clock(step.t)})"
         functions.append(f"def {function_name}(pages, context):")
         functions.append(comment)
+        if step.fallback_url:
+            functions.append(f"    # 点击后页面会跳转；目标找不到时直接打开 {step.fallback_url}")
         functions.extend(step.lines or ["    pass"])
         functions.append("")
         functions.append("")

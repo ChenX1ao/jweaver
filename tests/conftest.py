@@ -3,12 +3,18 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
 from jweaver.platform import PlatformError, chrome_executable
 
 _CHROME_MISSING = "需要本机安装 Google Chrome（无头模式真跑脚本）"
+
+
+class HeadlessChrome(NamedTuple):
+    port: int
+    profile: Path
 
 
 @pytest.fixture
@@ -46,7 +52,7 @@ def headless_chrome(tmp_path: Path):
                 time.sleep(0.1)
         if not ready:
             pytest.skip(f"{_CHROME_MISSING}：调试端口没有响应")
-        yield port
+        yield HeadlessChrome(port=port, profile=profile)
     finally:
         proc.terminate()
         try:

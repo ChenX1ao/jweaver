@@ -53,6 +53,11 @@
   <p id="out"></p>
   <p id="dialog-out"></p>
   <a id="lnk" href="next.html">去第二页</a>
+  <h2>按下即响应的树节点</h2>
+  <ul id="tree"><li id="task-node" data-testid="task-node">打开任务</li></ul>
+  <p id="task-out"></p>
+  <h2>文字会变的入口</h2>
+  <a id="entry" href="next.html">完整名称的入口</a>
   <script>
     function iconOut(text) { document.getElementById('icon-out').textContent = text; }
     document.querySelectorAll('.ds-type').forEach((link) => link.addEventListener('click', (event) => {
@@ -74,6 +79,25 @@
       const value = prompt('请输入姓名', '');
       document.getElementById('dialog-out').textContent = '姓名：' + (value === null ? '取消' : value);
     });
+    const taskNode = document.getElementById('task-node');
+    taskNode.addEventListener('pointerdown', () => {
+      const clone = taskNode.cloneNode(true);
+      clone.textContent = '任务已打开';
+      taskNode.replaceWith(clone);
+      document.getElementById('task-out').textContent = '任务已打开';
+    });
+    const entry = document.getElementById('entry');
+    if (localStorage.getItem('jweaver-entry-seen')) {
+      const short = document.createElement('div');
+      short.id = 'entry-short';
+      short.textContent = '入口';
+      entry.replaceWith(short);
+    } else {
+      entry.addEventListener('click', () => {
+        entry.textContent = '入口';
+        localStorage.setItem('jweaver-entry-seen', '1');
+      });
+    }
   </script>
 </body>
 </html>

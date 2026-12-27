@@ -84,6 +84,11 @@ class Element {
   }
   getRootNode() { return document; }
   getBoundingClientRect() { return { x: 0, y: 0, width: 0, height: 0 }; }
+  get isConnected() {
+    let current = this;
+    while (current.parentElement) current = current.parentElement;
+    return current === documentBody || current === documentElement;
+  }
 }
 
 const documentBody = new Element('body');
@@ -122,6 +127,8 @@ global.CSS = { escape: (value) => value };
 global.setInterval = () => 0;
 global.clearInterval = () => {};
 global.addEventListener = () => {};
+let selectionText = '';
+global.getSelection = () => ({ isCollapsed: !selectionText, toString: () => selectionText });
 
 const captured = [];
 global.__jweaverReport = (raw) => {
@@ -165,6 +172,12 @@ function click(target, detail = 1) {
   document.dispatch('click', {
     target, composedPath: () => [target], button: 0, detail, isTrusted: true,
     preventDefault() {}, stopPropagation() {},
+  });
+}
+function pointer(type, target, x, y) {
+  document.dispatch(type, {
+    target, composedPath: () => [target], button: 0, isPrimary: true, pointerId: 1,
+    clientX: x, clientY: y, isTrusted: true,
   });
 }
 
@@ -219,4 +232,62 @@ click(rows[0].title);
 console.log('EVENTS ' + JSON.stringify(captured.filter((event) => event.type === 'click').map((event) => ({
   seq: event.n, t: event.t, type: event.type, el: event.el, owner: event.owner, item: event.item, clicks: event.clicks,
 }))));
-process.exit(0);
+
+const beforePointer = captured.length;
+const byTestId = (event) => (event.el && event.el.attrs && event.el.attrs['data-testid']) || '';
+
+const pressNode = element('div', { 'data-testid': 'press-node' }, '按下不点击');
+documentBody.appendChild(pressNode);
+pointer('pointerdown', pressNode, 5, 5);
+pointer('pointerup', pressNode, 5, 5);
+
+const clickNode = element('div', { 'data-testid': 'click-node' }, '正常点击');
+documentBody.appendChild(clickNode);
+pointer('pointerdown', clickNode, 5, 5);
+pointer('pointerup', clickNode, 5, 5);
+click(clickNode);
+
+const dragNode = element('div', { 'data-testid': 'drag-node' }, '拖动选择');
+documentBody.appendChild(dragNode);
+pointer('pointerdown', dragNode, 5, 5);
+pointer('pointermove', dragNode, 60, 60);
+pointer('pointerup', dragNode, 60, 60);
+
+const startNode = element('div', { 'data-testid': 'start-node' }, '起点');
+const endNode = element('div', { 'data-testid': 'end-node' }, '终点');
+documentBody.append(startNode, endNode);
+pointer('pointerdown', startNode, 5, 5);
+pointer('pointerup', endNode, 5, 5);
+
+setTimeout(() => {
+  const pointerClicks = captured.slice(beforePointer).filter((event) => event.type === 'click');
+  const synthetic = pointerClicks.filter((event) => event.pointer === true);
+  if (synthetic.length !== 1) throw new Error('expected one synthetic click, got ' + JSON.stringify(synthetic));
+  if (byTestId(synthetic[0]) !== 'press-node') throw new Error('synthetic click target mismatch');
+  const normal = pointerClicks.filter((event) => event.pointer !== true && byTestId(event) === 'click-node');
+  if (normal.length !== 1) throw new Error('normal click was duplicated or missing: ' + JSON.stringify(normal));
+  for (const event of pointerClicks) {
+    const id = byTestId(event);
+    if (id === 'drag-node' || id === 'start-node' || id === 'end-node') {
+      throw new Error('drag selection was recorded: ' + JSON.stringify(event));
+    }
+  }
+  console.log('POINTER_CLICK_OK');
+
+  const beforeSelect = captured.length;
+  const selectNode = element('div', { 'data-testid': 'select-node' }, '拖选文字');
+  documentBody.appendChild(selectNode);
+  pointer('pointerdown', selectNode, 5, 5);
+  pointer('pointerup', selectNode, 5, 5);
+  selectionText = '拖选的文字';
+  setTimeout(() => {
+    selectionText = '';
+    const selected = captured.slice(beforeSelect).filter((event) => event.type === 'click' && byTestId(event) === 'select-node');
+    if (selected.length) throw new Error('selection press was recorded: ' + JSON.stringify(selected));
+    console.log('POINTER_EVENTS ' + JSON.stringify(captured.slice(beforePointer).filter((event) => event.type === 'click').map((event) => ({
+      seq: event.n, type: event.type, pointer: event.pointer, el: event.el, button: event.button, clicks: event.clicks,
+    }))));
+    console.log('POINTER_SELECTION_OK');
+    process.exit(0);
+  }, 30);
+}, 30);

@@ -9,7 +9,9 @@ from pathlib import Path
 
 import pytest
 
+from jweaver import report
 from jweaver.scriptgen import generate_script
+from jweaver.scriptgen import build_steps
 from jweaver.session import RecordingSession
 
 
@@ -126,6 +128,86 @@ def test_generate_script_handles_tabs_navigation_and_scroll(tmp_path: Path) -> N
     assert "pages.pop('p2', None)" in code
     assert "window.scrollTo(0, 600)" in code
     assert "page.goto(target_url" in code
+
+
+def test_generate_script_adds_fallback_for_click_that_navigates(tmp_path: Path) -> None:
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url="http://127.0.0.1:8000/", title="实验页", t=1_100)
+    session.emit(
+        "click",
+        page="p1",
+        url="http://127.0.0.1:8000/",
+        el={"tag": "a", "role": "link", "text": "完整名称的入口", "attrs": {}},
+        t=1_200,
+    )
+    session.emit("navigation", page="p1", url="http://127.0.0.1:8000/next.html", t=1_300)
+    session.emit(
+        "click",
+        page="p1",
+        url="http://127.0.0.1:8000/next.html",
+        el={"tag": "button", "id": "btn2", "role": "button", "text": "第二页按钮", "attrs": {}},
+        t=1_400,
+    )
+    session.close()
+
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    compile(code, "x", "exec")
+    steps, _, _ = build_steps(report.read_events(session.dir), "http://127.0.0.1:8000/")
+    assert steps[1].fallback_url == "http://127.0.0.1:8000/next.html"
+    assert steps[2].fallback_url == ""
+    assert "# 点击后页面会跳转；目标找不到时直接打开 http://127.0.0.1:8000/next.html" in code
+    step_2 = code[code.index("def step_02"):code.index("def step_03")]
+    step_3 = code[code.index("def step_03"):code.index("STEPS = [")]
+    assert "直接打开跳转后的地址" in step_2
+    assert "page.goto('http://127.0.0.1:8000/next.html'" in step_2
+    assert "直接打开跳转后的地址" not in step_3
+
+
+def test_generate_script_navigation_fallback_conditions(tmp_path: Path) -> None:
+    def session_with(name: str, nav_t: int, nav_url: str, nav_page: str = "p1") -> RecordingSession:
+        session = RecordingSession(tmp_path / name, port=9821)
+        session.emit("session_start", port=9821, t=1_000)
+        session.emit("page_open", page="p1", url="http://127.0.0.1:8000/", title="实验页", t=1_100)
+        session.emit(
+            "click",
+            page="p1",
+            url="http://127.0.0.1:8000/",
+            el={"tag": "a", "role": "link", "text": "入口", "attrs": {}},
+            t=1_200,
+        )
+        session.emit("navigation", page=nav_page, url=nav_url, t=nav_t)
+        session.close()
+        return session
+
+    cases = [
+        session_with("slow", 6_201, "http://127.0.0.1:8000/next.html"),
+        session_with("same", 1_300, "http://127.0.0.1:8000/"),
+        session_with("tab", 1_300, "http://127.0.0.1:8000/next.html", "p2"),
+    ]
+    for session in cases:
+        result = generate_script(session.dir)
+        code = Path(result["script"]).read_text(encoding="utf-8")
+        compile(code, "x", "exec")
+        assert "直接打开跳转后的地址" not in code, session.dir
+        steps, _, _ = build_steps(report.read_events(session.dir), "http://127.0.0.1:8000/")
+        assert all(not step.fallback_url for step in steps), session.dir
+
+    old = RecordingSession(tmp_path / "old", port=9821)
+    old.emit("session_start", port=9821, t=1_000)
+    old.emit("page_open", page="p1", url="http://127.0.0.1:8000/", title="实验页", t=1_100)
+    old.emit(
+        "click",
+        page="p1",
+        url="http://127.0.0.1:8000/",
+        el={"tag": "button", "role": "button", "text": "点我", "attrs": {}},
+        t=1_200,
+    )
+    old.close()
+    result = generate_script(old.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    assert "直接打开跳转后的地址" not in code
 
 
 def test_generate_script_deduplicates_echo_events(tmp_path: Path) -> None:
@@ -366,7 +448,7 @@ def _dialog_session(directory: Path, url: str, prompt_text: str = "小明") -> R
 
 
 def test_generated_script_fills_prompt_input(headless_chrome, tmp_path: Path) -> None:
-    port = headless_chrome
+    port = headless_chrome.port
     site = tmp_path / "site"
     site.mkdir()
     (site / "index.html").write_text(
@@ -399,7 +481,7 @@ def test_generated_script_fills_prompt_input(headless_chrome, tmp_path: Path) ->
 
 
 def test_generated_script_stops_on_unexpected_dialog(headless_chrome, tmp_path: Path) -> None:
-    port = headless_chrome
+    port = headless_chrome.port
     site = tmp_path / "site"
     site.mkdir()
     (site / "index.html").write_text(
@@ -442,7 +524,7 @@ def test_generated_script_stops_on_unexpected_dialog(headless_chrome, tmp_path: 
 
 
 def test_generated_script_reads_masked_prompt_from_env(headless_chrome, tmp_path: Path) -> None:
-    port = headless_chrome
+    port = headless_chrome.port
     site = tmp_path / "site"
     site.mkdir()
     (site / "index.html").write_text(
@@ -718,7 +800,7 @@ def test_generate_script_scopes_row_clicks_to_their_item(tmp_path: Path) -> None
 
 
 def test_generated_script_checkpoint_waits_for_title_and_network(headless_chrome, tmp_path: Path) -> None:
-    port = headless_chrome
+    port = headless_chrome.port
     site = tmp_path / "site"
     site.mkdir()
     (site / "index.html").write_text(
