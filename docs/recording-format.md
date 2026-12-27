@@ -4,20 +4,20 @@
 
 ## events.jsonl
 
-每行一个 JSON 对象，按 `seq` 递增。所有事件都有：
+每行一个 JSON 对象，按 `seq` 递增。常见字段（不同事件类型可能缺省其中几项）：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `seq` | int | 事件序号，从 1 开始 |
 | `t` | int | Unix 毫秒时间戳 |
 | `type` | string | 事件类型，见下表 |
-| `page` | string | 标签页编号，如 `p1`、`p2` |
-| `url` | string | 事件发生时的页面地址 |
+| `page` | string | 标签页编号，如 `p1`、`p2`；`session_start` / `session_end` 等事件可能没有 |
+| `url` | string | 事件发生时的页面地址；部分事件可能没有 |
 | `title` | string | 页面标题（可能为空） |
 | `el` | object | 目标元素信息，可能为空 |
-| `locators` | list[string] | 按稳定程度排序的定位建议 |
+| `locators` | list[string] | 按稳定程度排序的定位建议；只有带 `el` 的事件才有 |
 
-`el` 常见字段：`tag`、`id`、`role`、`text`、`label`、`ariaLabel`、`placeholder`、`attrs`、`path`、`css`、`rect`。
+`el` 常见字段：`tag`、`id`、`name`、`type`、`role`、`text`、`label`、`ariaLabel`、`placeholder`、`title`、`href`、`attrs`、`path`、`css`、`rect`。
 
 事件类型：
 

@@ -2,7 +2,7 @@
 
 > 录下你在 Chrome 里做过的操作，交给 AI 复现、验证，最后变成一份能独立运行的 Playwright RPA 脚本。
 
-**English:** jweaver captures what you do in the Chrome window you already use, saves a timestamped evidence chain (events, per-step screenshots, DOM snapshots, and checkpoints), then helps an AI agent replay and verify the flow before generating a standalone Playwright script. macOS only for now. The command is `jw`; the project and Python package are named `jweaver`.
+**English:** jweaver captures what you do in the Chrome window you already use, saves a timestamped evidence chain (events, per-step screenshots, DOM snapshots, and checkpoints), then helps an AI agent generate a standalone Playwright script, replay it, and verify the flow. macOS only for now. The command is `jw`; the project and Python package are named `jweaver`.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -15,7 +15,7 @@ jweaver 是一个给 AI agent 用的浏览器录制与回放工具：
 - 它不另开无头浏览器，而是连接你**日常正在用的 Chrome**（独立登录态目录，CDP 端口默认 `9821`）。
 - 你在网页上操作时，它可以录下点击（包括页面在鼠标按下时就响应、不再发出 `click` 的点击）、输入、选择、跳转、滚动等全部动作。
 - 录制结束后，产出一条完整的证据链：带时间戳的操作日志、每一步的定位信息、每一步的截图（点击类步骤会用红框标出被点元素）和脱敏 DOM 快照，以及关键节点截图。
-- AI 读取证据链，逐步复现并自我验证；验证通过后，`jw generate` 生成一份可独立运行的 Playwright（Python）脚本。
+- `jw generate` 先生成一份可独立运行的 Playwright（Python）脚本初稿，AI 再用 `jw replay` 逐步复现、对照截图并修到稳定。
 
 ## 为什么做
 
@@ -25,7 +25,7 @@ jweaver 把这两件事接起来：
 
 1. **一个日常 Chrome**：独立 profile + 固定调试端口，AI 随时能接管，不用重新登录。
 2. **一次完整录制**：人在前面操作，jweaver 在后面记证据，关键节点由人点一下「关键节点」按钮。
-3. **一份可复现的脚本**：AI 先照着证据链跑一遍确认，再生成脚本；脚本里保留随机等待、稳定定位和关键节点断言。
+3. **一份可复现的脚本**：AI 先生成脚本初稿，再照着证据链重放确认，最后定稿脚本；脚本里保留随机等待、稳定定位和关键节点断言。
 
 ## 工作流程
 
@@ -45,7 +45,7 @@ flowchart TD
     I -- "看不懂这一步在干什么" --> K["AI 出来问你<br/>带着截图和试过的修法"]
     K --> J
     J --> L["给每一步写业务描述，存进脚本<br/>先给你确认"]
-    L -- "从那个关键节点接着重放" --> D
+    L -- "改完脚本，重新完整重放" --> D
 
     classDef you fill:#fdf1dc,stroke:#d97706,color:#3b2a0a
     classDef code fill:#e8effd,stroke:#2563eb,color:#0b2a5b
@@ -160,7 +160,7 @@ uv run jw replay <session_dir>
 
 没有 `generated_script.py` 时会先生成，然后加载这份脚本，用它自己的步骤函数和辅助函数重放。默认先让 9821 上的 jweaver 浏览器正常退出再重新打开，用第一个标签页打开起始地址；每一步打印编号、业务描述（没有则用步骤名）和页面变化，关键节点核对网址、标题和关键文字（至少六成对上）。动作步骤失败时会依次试三种修法：等页面稳定并把超时放宽到三倍重试、回到上一个对得上的关键节点再重试、跳过这一步（下一个关键节点通过才算成立）。跑完浏览器保持打开，停在最后的页面上；退出码 0 表示所有关键节点通过，否则为 1。
 
-重放时不插入随机等待，目标第一次最多等 4 秒（修法里放宽），关键节点的网址、标题、关键文字一满足就往下走；需要拟人节奏时加 `--human-wait`。报告和标准输出都带总耗时和每一步的耗时。
+重放时不插入随机等待，目标第一次最多等 4 秒（修法里放宽），关键节点的网址、标题、关键文字一满足就往下走；需要拟人节奏时加 `--human-wait`。报告里带总耗时和每一步的耗时。
 
 总时限默认是录制时长的 5 倍，录制不足 1 分钟按 1 分钟计，从开始重启浏览器算起；超过就停下并照常出报告，写明「超过总时限，停在第几步」和已经花了多久，退出码为 1。`--time-limit <分钟>` 可以覆盖默认值。
 
@@ -204,7 +204,6 @@ uv run jw config
 下面是**真实生成**的片段（录制 `https://example.com/`，点击 “Learn more”，关键节点「打开示例链接」；演示端口为 `9899`，默认是 `9821`）：
 
 ```python
-# ============================ 配置 ============================
 CDP_ENDPOINT = 'http://127.0.0.1:9899'
 BASE_URL = 'https://example.com/'
 START_URL = 'https://example.com/'
@@ -214,8 +213,9 @@ WAIT_MIN = 0.1
 WAIT_MAX = 0.3
 ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts" / time.strftime("%Y%m%d_%H%M%S")
 SECRET_ENV = {}
+DIALOGS = []
+CHECKPOINTS = []
 DESCRIPTIONS = {}
-# =============================================================
 
 
 def step_02(pages, context):
@@ -250,7 +250,7 @@ def step_03(pages, context):
 - 配置块里的 `CHECKPOINTS` 按顺序记录每个关键节点的网址、标题和最多 8 段关键文字；文字优先取自录制时关键节点事件里记下的页面可见文字（`visibleLines`），排除日期时间、纯数字和含 3 位以上数字的行，优先取这一段操作新出现的；旧录制没有 `visibleLines` 时退回该节点之前最近的一份 DOM 快照。
 - 列表里的点击会记下所在的条目（`tr`、`li`、`[role=row]` 等），步骤名写成「在「某一行」这一行点击「…」」，定位先限定在这一行里再找文字，不会点到别处的同名文字。
 - 每步之间有可配置的随机等待，降低被前端动画或限流影响的概率。
-- 关键节点先等 URL 和标题对上（最多 `TIMEOUT_MS`），再尽量等网络空闲（最多 5 秒）后截图核对；任何一步失败都会截图、打印清晰报错并以非零退出。
+- 关键节点先等 URL 和标题对上（最多 `TIMEOUT_MS`）后截图核对；任何一步失败都会截图、打印清晰报错并以非零退出。
 - 原生弹窗照录制时的选择回放：`DIALOGS` 按顺序记录每个弹窗的类型、内容、确定/取消和 prompt 输入；遇到录制里没有的弹窗会打印类型和内容、截图、取消该弹窗并以非零退出。要改选择就直接改清单。
 - 密码等敏感输入不会写进脚本，运行时从 `JWEAVER_INPUT_*` 环境变量读取。
 
@@ -263,7 +263,7 @@ uv run jw skills install --agent all
 ```
 
 - `jweaver`：怎么接管日常 Chrome、怎么处理弹窗和新标签页、哪些操作不能替用户做。
-- `jweaver-record`：录制 → 解读证据链 → 自动重放验证 → 按报告修脚本或带截图问用户 → 生成脚本的完整流程；重放通过后把业务描述写进 `DESCRIPTIONS`，并先请用户确认。
+- `jweaver-record`：录制 → 解读证据链 → 生成脚本初稿 → 自动重放验证 → 按报告修脚本或带截图问用户 → 写业务描述的完整流程；重放通过后把业务描述写进 `DESCRIPTIONS`，并先请用户确认。
 
 ## Roadmap
 
