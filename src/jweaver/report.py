@@ -27,33 +27,29 @@ _ROLE_NAMES = {
 }
 
 
-def read_events(session_dir: str | Path) -> list[dict]:
-    path = Path(session_dir) / EVENTS_FILE
+def _read_jsonl(path: Path) -> list[dict]:
+    items: list[dict] = []
     if not path.is_file():
-        return []
-    events = []
+        return items
     with open(path, encoding="utf-8") as f:
         for line in f:
-            line = line.strip()
-            if not line:
-                continue
             try:
                 item = json.loads(line)
             except json.JSONDecodeError:
                 continue
             if isinstance(item, dict):
-                events.append(item)
-    evidence: dict[int, dict] = {}
-    evidence_path = Path(session_dir) / "evidence.jsonl"
-    if evidence_path.is_file():
-        with open(evidence_path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    item = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(item, dict) and isinstance(item.get("seq"), int):
-                    evidence[item["seq"]] = item
+                items.append(item)
+    return items
+
+
+def read_events(session_dir: str | Path) -> list[dict]:
+    directory = Path(session_dir)
+    events = _read_jsonl(directory / EVENTS_FILE)
+    evidence = {
+        item["seq"]: item
+        for item in _read_jsonl(directory / "evidence.jsonl")
+        if isinstance(item.get("seq"), int)
+    }
     for event in events:
         extra = evidence.get(event.get("seq"))
         if extra:

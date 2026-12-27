@@ -383,32 +383,26 @@ class ReplayRunner:
                 if step_record["result"] == "跳过":
                     step_record["skip_validated"] = True
 
-    def _checkpoint_record(
-        self, index, label, texts, expected_url="", expected_title="",
-        actual_url="", actual_title="", matched=None, missing=None, ratio=0.0,
-        url_ok=False, title_ok=False, passed=False, status="失败",
-        replay_screenshot="", error="",
-    ) -> dict:
+    def _checkpoint_record(self, index, label, texts, **values) -> dict:
         record = {
             "index": index + 1,
             "label": str(label),
-            "passed": passed,
-            "status": status,
-            "url_ok": url_ok,
-            "title_ok": title_ok,
-            "expected_url": str(expected_url),
-            "actual_url": str(actual_url),
-            "expected_title": str(expected_title),
-            "actual_title": str(actual_title),
+            "passed": False,
+            "status": "失败",
+            "url_ok": False,
+            "title_ok": False,
+            "expected_url": "",
+            "actual_url": "",
+            "expected_title": "",
+            "actual_title": "",
             "texts": texts,
-            "matched": [] if matched is None else matched,
-            "missing": texts if missing is None else missing,
-            "ratio": ratio,
+            "matched": [],
+            "missing": texts,
+            "ratio": 0.0,
             "recorded_screenshot": self.recorded_checkpoint_screenshot(index),
-            "replay_screenshot": replay_screenshot,
+            "replay_screenshot": "",
         }
-        if error:
-            record["error"] = error
+        record.update(values)
         return record
 
     def _checkpoint(self, page, label, expected_url="", expected_title=""):
