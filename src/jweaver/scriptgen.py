@@ -644,7 +644,6 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-# ============================ 配置 ============================
 CDP_ENDPOINT = {cdp_endpoint!r}
 BASE_URL = {base_url!r}
 START_URL = {start_url!r}
@@ -657,7 +656,6 @@ SECRET_ENV = {secret_env!r}
 DIALOGS = {dialogs}
 CHECKPOINTS = {checkpoints}
 DESCRIPTIONS = {{}}
-# =============================================================
 
 CHECKPOINT_RUNS = []
 DIALOG_SEEN = []
