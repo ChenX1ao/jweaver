@@ -62,8 +62,17 @@
   <div id="menu-templates" hidden><span>Scheduled Task</span></div>
   <div id="menu-visible"><span onclick="document.getElementById('dup-out').textContent = 'visible clicked'">Scheduled Task</span></div>
   <p id="dup-out"></p>
+  <h2># 路由切换视图</h2>
+  <nav><a href="#/tasks" id="route-tasks">任务视图</a> <a href="#/datasets" id="route-datasets">数据集视图</a></nav>
+  <p id="route-view"></p>
   <script>
     function iconOut(text) { document.getElementById('icon-out').textContent = text; }
+    const renderRoute = () => {
+      const routes = { '#/tasks': '任务视图', '#/datasets': '数据集视图' };
+      document.getElementById('route-view').textContent = routes[location.hash] || '默认视图';
+    };
+    window.addEventListener('hashchange', renderRoute);
+    renderRoute();
     document.querySelectorAll('.ds-type').forEach((link) => link.addEventListener('click', (event) => {
       event.preventDefault();
       document.getElementById('detail').textContent = '已打开：' + link.dataset.ds;

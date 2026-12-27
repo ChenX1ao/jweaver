@@ -329,6 +329,59 @@ def test_generate_script_fallback_for_late_click_and_bounded_window(tmp_path: Pa
     assert "page.goto('https://system.example/next'" in step_5
 
 
+def test_generate_script_keeps_hash_route_in_urls(tmp_path: Path) -> None:
+    base = "http://127.0.0.1:8000/index.html"
+    session = RecordingSession(tmp_path / "routed", port=9821)
+    session.emit("session_start", port=9821, t=1_000)
+    session.emit("page_open", page="p1", url=base + "#/tasks", title="任务", t=1_100)
+    session.emit("click", page="p1", url=base + "#/tasks", el={"tag": "button", "role": "button", "text": "点我", "attrs": {}}, t=1_200)
+    session.emit("navigation", page="p1", url=base + "#/tasks", t=1_300)
+    session.emit("navigation", page="p1", url=base + "#/datasets", t=5_000)
+    session.emit("checkpoint", page="p1", url=base + "#/datasets", title="数据集", label="数据集", t=5_100)
+    session.close()
+
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    compile(code, "x", "exec")
+    assert result["start_url"] == base + "#/tasks"
+    assert result["base_url"] == base
+    assert "BASE_URL = 'http://127.0.0.1:8000/index.html'" in code
+    assert "START_URL = 'http://127.0.0.1:8000/index.html#/tasks'" in code
+    step_1 = code[code.index("def step_01"):code.index("def step_02")]
+    assert "ensure_page(pages, context, 'p1', START_URL)" in step_1
+    steps, _, _ = build_steps(report.read_events(session.dir), result["base_url"], result["start_url"])
+    assert [step.kind for step in steps] == ["open", "click", "navigation", "checkpoint"]
+    assert steps[2].title == "导航到 http://127.0.0.1:8000/index.html#/datasets"
+    step_3 = code[code.index("def step_03"):code.index("def step_04")]
+    assert "target_url = 'http://127.0.0.1:8000/index.html#/datasets'" in step_3
+    assert "if page_route(page.url) != page_route(target_url):" in step_3
+    assert "checkpoint(page, '数据集', expected_url='http://127.0.0.1:8000/index.html#/datasets'" in code
+
+    quick = RecordingSession(tmp_path / "quick", port=9821)
+    quick.emit("session_start", port=9821, t=1_000)
+    quick.emit("page_open", page="p1", url=base + "#/tasks", title="任务", t=1_100)
+    quick.emit("click", page="p1", url=base + "#/tasks", el={"tag": "a", "role": "link", "text": "任务 42", "attrs": {}}, t=1_200)
+    quick.emit("navigation", page="p1", url=base + "#/tasks/42", t=1_400)
+    quick.emit("checkpoint", page="p1", url=base + "#/tasks/42", title="任务 42", label="任务 42", t=1_500)
+    quick.close()
+    result = generate_script(quick.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    steps, _, _ = build_steps(report.read_events(quick.dir), result["base_url"], result["start_url"])
+    assert [step.kind for step in steps] == ["open", "click", "checkpoint"]
+    assert steps[1].fallback_url == base + "#/tasks/42"
+    assert f"page.goto('{base}#/tasks/42'" in code
+    assert "导航到" not in code
+
+    old = RecordingSession(tmp_path / "old", port=9821)
+    old.emit("session_start", port=9821, t=1_000)
+    old.emit("page_open", page="p1", url="http://127.0.0.1:8000/", title="实验页", t=1_100)
+    old.emit("click", page="p1", url="http://127.0.0.1:8000/", el={"tag": "button", "role": "button", "text": "点我", "attrs": {}}, t=1_200)
+    old.close()
+    result = generate_script(old.dir)
+    assert result["start_url"] == result["base_url"] == "http://127.0.0.1:8000/"
+    assert "START_URL = 'http://127.0.0.1:8000/'" in Path(result["script"]).read_text(encoding="utf-8")
+
+
 def test_generate_script_deduplicates_echo_events(tmp_path: Path) -> None:
     session = RecordingSession(tmp_path / "s", port=9821)
     session.emit("session_start", port=9821, t=1_000)

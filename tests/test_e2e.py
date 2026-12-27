@@ -741,6 +741,52 @@ def test_first_visible_match_clicks_the_visible_duplicate_headless(site_server: 
         shutil.rmtree(home, ignore_errors=True)
 
 
+def test_hash_route_navigation_replays_to_the_right_view_headless(site_server: str, headless_chrome) -> None:
+    from jweaver.session import RecordingSession
+
+    home = Path(tempfile.mkdtemp(prefix="jweaver-e2e-"))
+    try:
+        session = RecordingSession(home / "sessions" / "route", port=headless_chrome.port)
+        session.emit("session_start", port=headless_chrome.port, t=1_000)
+        session.emit("page_open", page="p1", url=site_server + "#/tasks", title="jweaver 实验页", t=1_100)
+        session.emit("click", page="p1", url=site_server + "#/tasks", el={"tag": "button", "role": "button", "text": "点我", "attrs": {}}, t=1_200)
+        session.emit("navigation", page="p1", url=site_server + "#/datasets", t=5_000)
+        session.emit("checkpoint", page="p1", url=site_server + "#/datasets", title="jweaver 实验页", label="数据集视图", t=5_100)
+        session.close()
+
+        generated = generate_script(
+            session.dir,
+            cdp_endpoint=f"http://127.0.0.1:{headless_chrome.port}",
+            wait_min=0.05,
+            wait_max=0.15,
+        )
+        code = Path(generated["script"]).read_text(encoding="utf-8")
+        assert generated["start_url"] == site_server + "#/tasks"
+        assert f"START_URL = '{site_server}#/tasks'" in code
+        assert f"target_url = '{site_server}#/datasets'" in code
+        assert "if page_route(page.url) != page_route(target_url):" in code
+
+        run = subprocess.run(
+            [sys.executable, str(generated["script"])],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            encoding="utf-8",
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "[步骤 3] 导航到" in run.stdout
+
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{headless_chrome.port}")
+            page = next(p for p in browser.contexts[0].pages if p.locator("#route-view").count())
+            assert page.url == site_server + "#/datasets"
+            assert page.locator("#route-view").inner_text() == "数据集视图"
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def test_pointer_press_and_navigation_fallback_headed(site_server: str, chrome) -> None:
     home, port = chrome
     launched = _cli(home, port, "launch", site_server)

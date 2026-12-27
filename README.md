@@ -184,6 +184,7 @@ uv run jw config
 # ============================ 配置 ============================
 CDP_ENDPOINT = 'http://127.0.0.1:9899'
 BASE_URL = 'https://example.com/'
+START_URL = 'https://example.com/'
 TIMEOUT_MS = 10_000
 HEADLESS = False
 WAIT_MIN = 0.1
@@ -216,7 +217,8 @@ def step_03(pages, context):
 
 脚本特点：
 
-- 顶部配置块：`CDP_ENDPOINT`、`BASE_URL`、`TIMEOUT_MS`、`HEADLESS`、随机等待上下限、产物目录、弹窗清单 `DIALOGS`、需要从环境变量读取的脱敏输入。
+- 顶部配置块：`CDP_ENDPOINT`、`BASE_URL`（站点地址，不含查询参数和 `#` 路由，只作参考）、`START_URL`（第 1 步打开的起始页，保留录制时的 `#` 路由）、`TIMEOUT_MS`、`HEADLESS`、随机等待上下限、产物目录、弹窗清单 `DIALOGS`、需要从环境变量读取的脱敏输入。
+- 单页应用靠网址里 `#` 后面那段区分页面：起始页保留它；录制里不紧跟在操作后两秒内的 `#` 路由变化会生成「导航到」步骤，回放时当前地址（含 `#`，去掉查询参数）不一样就打开它；紧跟在点击之后的路由变化交给下面的退路。
 - 每一步先 `wait_for_selector`，按优先级尝试定位符：role+name / label / placeholder / test-id / `data-*` / 可见文本 / 稳定 id / CSS / XPath；每个候选取页面上第一个可见的匹配再等它可见，同名但隐藏的元素（菜单模板之类）不会被误等。
 - 点击后页面会跳转的步骤先照原样点击；目标在超时时间内找不到时，直接打开录制时跳转后的地址并打印一行说明，步骤上方的注释会写明这个退路。
 - 图标按钮会记下它所属的可点击元素，优先用 role+名称、aria-label、title、`data-testid`、稳定 id 定位；只能靠页面位置或临时浮层（tooltip、popover、dropdown、modal 等 class）定位的步骤在脚本里标「⚠ 定位不稳」，并列在 `jw generate` 输出的 `unstable_steps` 里。

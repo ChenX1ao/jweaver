@@ -42,6 +42,13 @@ def _base_url(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
 
 
+def _route(url: str) -> str:
+    parts = urlsplit(url)
+    if not parts.scheme or not parts.netloc:
+        return url
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", parts.fragment))
+
+
 def _event_name(event: dict) -> str:
     el = event.get("el") if isinstance(event.get("el"), dict) else {}
     owner = event.get("owner") if isinstance(event.get("owner"), dict) else None
@@ -312,15 +319,18 @@ def _key_lines(event: dict, page_id: str, key: str) -> list[str]:
     return lines
 
 
-def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str, int], dict[str, str]]:
+def build_steps(
+    events: list[dict], base_url: str, start_url: str = ""
+) -> tuple[list[Step], dict[str, int], dict[str, str]]:
     echoes = find_echoes(events)
     fallbacks = _navigation_fallbacks(events)
+    start_route = _route(start_url or base_url)
     steps: list[Step] = [
         Step(
             "open",
             "打开起始页",
             "p1",
-            [_page_line("p1", base_url), "    human_wait(page)"],
+            ["    page = ensure_page(pages, context, 'p1', START_URL)", "    human_wait(page)"],
             seq=events[0].get("seq", 0) if events else 0,
             t=events[0].get("t", 0) if events else 0,
         )
@@ -435,7 +445,7 @@ def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str
             url = event.get("url", "")
             if not _is_page_url(url):
                 continue
-            if _base_url(url) == base_url:
+            if _route(url) == start_route:
                 continue
 
             if last_action_ms is not None and isinstance(event.get("t"), int) and event["t"] - last_action_ms <= 2000:
@@ -443,7 +453,7 @@ def build_steps(events: list[dict], base_url: str) -> tuple[list[Step], dict[str
             add(Step("navigation", _title(event), page_id, [
                 _page_line(page_id),
                 f"    target_url = {url!r}",
-                '    if not page.url.split("?", 1)[0].startswith(target_url.split("?", 1)[0]):',
+                "    if page_route(page.url) != page_route(target_url):",
                 '        page.goto(target_url, wait_until="domcontentloaded", timeout=TIMEOUT_MS)',
                 "    human_wait(page)",
             ]))
@@ -523,6 +533,7 @@ _HEADER = '''#!/usr/bin/env python3
 - 默认连接正在运行的 jweaver 浏览器（CDP_ENDPOINT）。
 - 把 CDP_ENDPOINT 留空，脚本会自己启动一个浏览器（HEADLESS 生效）。
 - 每一步都先按优先级找元素（wait_for_selector），再做随机等待。
+- BASE_URL 是站点地址（去掉查询参数和 # 路由），只作参考；START_URL 是第 1 步打开的起始页，保留 # 路由。
 - 关键节点会断言 URL/标题并截图；失败时自动截图并给出清晰报错。
 """
 
@@ -541,6 +552,7 @@ from playwright.sync_api import sync_playwright
 # ============================ 配置 ============================
 CDP_ENDPOINT = {cdp_endpoint!r}
 BASE_URL = {base_url!r}
+START_URL = {start_url!r}
 TIMEOUT_MS = 10_000
 HEADLESS = {headless!r}
 WAIT_MIN = {wait_min!r}
@@ -617,6 +629,11 @@ def handle_dialog(dialog):
             dialog.dismiss()
         except Exception:
             pass
+
+
+def page_route(url):
+    parts = url.split("#", 1)
+    return parts[0].split("?", 1)[0] + ("#" + parts[1] if len(parts) > 1 else "")
 
 
 def ensure_page(pages, context, page_id, url=""):
@@ -785,6 +802,7 @@ def render_script(
     script_name: str,
     steps: list[Step],
     base_url: str,
+    start_url: str,
     cdp_endpoint: str,
     wait_min: float,
     wait_max: float,
@@ -800,6 +818,7 @@ def render_script(
         script_name=script_name,
         cdp_endpoint=cdp_endpoint,
         base_url=base_url,
+        start_url=start_url,
         wait_min=wait_min,
         wait_max=wait_max,
         headless=headless,
@@ -850,12 +869,15 @@ def generate_script(
         raise ValueError(f"{directory} 里没有 {report.EVENTS_FILE}，这不是一个录制会话目录")
     manifest = report.build_manifest(directory)
     if base_url is None:
-        base_url = _base_url(_initial_url(events))
+        start_url = _initial_url(events)
+        base_url = _base_url(start_url)
+    else:
+        start_url = base_url
     if not base_url:
         raise ValueError("无法确定起始页，请用 --base-url 指定")
     if wait_min < 0 or wait_max < wait_min:
         raise ValueError("随机等待范围不合法：需要 0 <= wait_min <= wait_max")
-    steps, skipped, secret_env = build_steps(events, base_url)
+    steps, skipped, secret_env = build_steps(events, base_url, start_url)
     dialogs, dialog_env = build_dialog_plan(events, set(secret_env.values()))
     secret_env.update(dialog_env)
     script_path = Path(output).expanduser() if output else directory / DEFAULT_OUTPUT_NAME
@@ -867,6 +889,7 @@ def generate_script(
         script_name=script_path.name,
         steps=steps,
         base_url=base_url,
+        start_url=start_url,
         cdp_endpoint=cdp_endpoint or "http://127.0.0.1:9821",
         wait_min=wait_min,
         wait_max=wait_max,
@@ -882,6 +905,7 @@ def generate_script(
         "session_dir": str(directory),
         "script": str(script_path),
         "base_url": base_url,
+        "start_url": start_url,
         "cdp_endpoint": cdp_endpoint or "http://127.0.0.1:9821",
         "steps": len(steps),
         "checkpoints": sum(1 for step in steps if step.checkpoint),
