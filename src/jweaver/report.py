@@ -402,5 +402,3 @@ def render_html(manifest: dict, events: list[dict]) -> str:
         )
     out.append("</table></main></body></html>")
     return "\n".join(out)
-
-

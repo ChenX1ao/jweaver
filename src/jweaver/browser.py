@@ -176,5 +176,3 @@ def launch(cfg: Config, url: str | None = None) -> dict:
     if daily:
         result["warning"] = _daily_hint()
     return result
-
-

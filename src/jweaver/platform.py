@@ -48,5 +48,3 @@ def default_chrome_user_data_dir() -> Path | None:
     if not is_macos():
         return None
     return Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
-
-

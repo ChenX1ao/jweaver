@@ -1023,5 +1023,3 @@ def generate_script(
         "unclear_steps": unclear_steps,
         "skipped": skipped,
     }
-
-

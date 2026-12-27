@@ -86,12 +86,8 @@ def find_browser_process(
             return None
         return process
     return None
-
-
 def find_process_using_data_dir(user_data_dir: str | Path) -> BrowserProcess | None:
     for process in chrome_processes():
         if _same_path(process.user_data_dir, user_data_dir):
             return process
     return None
-
-

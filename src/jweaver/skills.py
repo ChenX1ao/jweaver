@@ -64,5 +64,3 @@ def install_skills(home: str | Path | None = None, agents: str | Sequence[str] =
         "targets": {agent: str(path) for agent, path in targets.items()},
         "installed": installed,
     }
-
-

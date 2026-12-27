@@ -967,5 +967,3 @@ def replay_session(
         )
     })
     return result
-
-

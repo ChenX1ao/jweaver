@@ -295,5 +295,3 @@ def suggest_locators(event: dict) -> list[str]:
         if text not in out:
             out.append(text)
     return out[:5]
-
-

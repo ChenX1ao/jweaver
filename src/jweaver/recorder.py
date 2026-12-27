@@ -136,5 +136,3 @@ def checkpoint(cfg: Config, label: str, note: str = "", page: str | None = None)
 def stop(cfg: Config, timeout: float = 90.0) -> dict:
     current = _require_active(cfg)
     return _send(cfg, current, {"cmd": "stop"}, timeout)
-
-

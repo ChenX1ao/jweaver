@@ -238,5 +238,3 @@ def find_echoes(events: list[dict]) -> dict[int, str]:
         forget()
 
     return echoes
-
-

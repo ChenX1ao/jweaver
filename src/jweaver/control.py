@@ -79,5 +79,3 @@ async def serve(
         raise RuntimeError(f"无法创建控制通道 {path}：{e}") from e
     os.chmod(path, 0o600)
     return server
-
-

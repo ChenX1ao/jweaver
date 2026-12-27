@@ -130,5 +130,3 @@ def load_config(
         chrome_app=str(pick(chrome_app, "JWEAVER_CHROME_APP", "chrome_app", CHROME_APP)),
         config_file=file,
     )
-
-

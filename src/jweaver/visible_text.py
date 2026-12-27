@@ -57,5 +57,3 @@ def is_key_text(text: str) -> bool:
         and not is_volatile_text(value)
         and bool(_WORD_TEXT.search(value))
     )
-
-

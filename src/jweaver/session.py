@@ -102,5 +102,3 @@ class RecordingSession:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
-
-
