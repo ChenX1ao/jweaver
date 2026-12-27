@@ -284,6 +284,51 @@ def test_generate_script_fallback_uses_timestamps_not_file_order(tmp_path: Path)
     assert "page.goto('https://system.example/home'" in code
 
 
+def test_generate_script_fallback_for_late_click_and_bounded_window(tmp_path: Path) -> None:
+    session = RecordingSession(tmp_path / "s", port=9821)
+    session.emit("session_start", port=9821, t=900)
+    session.emit("page_open", page="p2", url="chrome://new-tab-page/", title="新标签页", t=2_500)
+    session.emit("page_enter", page="p2", url="chrome://new-tab-page/", title="新标签页", t=2_600)
+    session.emit("navigation", page="p2", url="https://system.example/", t=2_680)
+    session.emit("page_enter", page="p2", url="https://system.example/", title="站点首页", t=2_700)
+    session.emit("navigation", page="p2", url="https://system.example/home", t=4_400)
+    session.emit("navigation", page="p2", url="https://system.example/home", t=4_430)
+    session.emit("page_enter", page="p2", url="https://system.example/home", title="系统", t=4_450)
+    session.emit(
+        "click",
+        page="p2",
+        url="https://system.example/home",
+        el={"tag": "a", "role": "link", "text": "快捷方式", "attrs": {}},
+        t=6_000,
+    )
+    session.emit("checkpoint", page="p2", url="https://system.example/home", title="系统", label="关键节点 1", t=7_640)
+    session.emit(
+        "click",
+        page="p2",
+        url="https://system.example/home",
+        el={"tag": "a", "role": "link", "text": "下一步", "attrs": {}},
+        t=10_000,
+    )
+    session.emit("navigation", page="p2", url="https://system.example/next", t=10_960)
+    session.close()
+
+    result = generate_script(session.dir)
+    code = Path(result["script"]).read_text(encoding="utf-8")
+    compile(code, "x", "exec")
+    steps, _, _ = build_steps(report.read_events(session.dir), result["base_url"])
+    assert [step.fallback_url for step in steps if step.kind == "click"] == [
+        "https://system.example/home",
+        "https://system.example/next",
+    ]
+    assert all(not step.fallback_url for step in steps if step.kind == "checkpoint")
+    step_3 = code[code.index("def step_03"):code.index("def step_04")]
+    step_5 = code[code.index("def step_05"):code.index("STEPS = [")]
+    assert "# 点击后页面会跳转；目标找不到时直接打开 https://system.example/home" in step_3
+    assert "page.goto('https://system.example/home'" in step_3
+    assert "system.example/next" not in step_3
+    assert "page.goto('https://system.example/next'" in step_5
+
+
 def test_generate_script_deduplicates_echo_events(tmp_path: Path) -> None:
     session = RecordingSession(tmp_path / "s", port=9821)
     session.emit("session_start", port=9821, t=1_000)

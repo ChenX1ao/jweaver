@@ -15,6 +15,7 @@ DEFAULT_OUTPUT_NAME = "generated_script.py"
 _SKIPPED_KINDS = {"session_start", "session_end", "page_enter", "page_leave"}
 _ACTION_KINDS = {"click", "contextmenu", "input", "change", "enter", "escape", "submit", "paste", "popup", "scroll"}
 _URL_EVENTS = {"page_open", "page_enter", "navigation", "click", "contextmenu", "checkpoint"}
+_USER_EVENTS = {"click", "contextmenu", "checkpoint", "input", "change", "submit", "paste", "enter", "escape"}
 
 
 @dataclass
@@ -124,6 +125,33 @@ def _spec_tuples(event: dict) -> list[tuple]:
     ]
 
 
+def _latest_url(page_events: list[dict], before_t: int) -> str:
+    url = ""
+    url_t: int | None = None
+    for event in page_events:
+        event_t = event.get("t")
+        if not isinstance(event_t, int) or event_t >= before_t or event.get("type") not in _URL_EVENTS:
+            continue
+        candidate = str(event.get("url") or "")
+        if candidate and (url_t is None or event_t >= url_t):
+            url = candidate
+            url_t = event_t
+    return url
+
+
+def _late_click_navigation(
+    page_events: list[dict], navs: list[dict], prev_user: dict | None, click_t: int, click_url: str
+) -> bool:
+    if not navs:
+        return False
+    if prev_user is not None and prev_user.get("type") in ("click", "contextmenu") and click_t - prev_user["t"] <= 5_000:
+        return False
+    last = max(navs, key=lambda nav: nav["t"])
+    if str(last.get("url") or "") != click_url:
+        return False
+    return _latest_url(page_events, min(nav["t"] for nav in navs)) != click_url
+
+
 def _navigation_fallbacks(events: list[dict]) -> dict[int, str]:
     fallbacks: dict[int, str] = {}
     by_page: dict[str, list[dict]] = {}
@@ -139,27 +167,39 @@ def _navigation_fallbacks(events: list[dict]) -> dict[int, str]:
         if not page or not isinstance(click_t, int):
             continue
         click_url = str(event.get("url") or "")
-        start_url = ""
-        start_t: int | None = None
-        last_nav_url = ""
-        last_nav_t: int | None = None
-        for other in by_page[page]:
+        page_events = by_page[page]
+        prev_user: dict | None = None
+        next_user_t: int | None = None
+        forward: list[dict] = []
+        backward: list[dict] = []
+        for other in page_events:
             other_t = other.get("t")
             if not isinstance(other_t, int):
                 continue
-            if other_t < click_t and other.get("type") in _URL_EVENTS:
-                url = str(other.get("url") or "")
-                if url and (start_t is None or other_t >= start_t):
-                    start_url = url
-                    start_t = other_t
-            elif other.get("type") == "navigation" and click_t <= other_t <= click_t + 5_000:
-                if last_nav_t is None or other_t >= last_nav_t:
-                    last_nav_url = str(other.get("url") or "")
-                    last_nav_t = other_t
+            kind = other.get("type")
+            if other_t < click_t:
+                if kind == "navigation" and other_t >= click_t - 5_000:
+                    backward.append(other)
+                if kind in _USER_EVENTS and (prev_user is None or other_t >= prev_user["t"]):
+                    prev_user = other
+            else:
+                if kind in _USER_EVENTS and other_t > click_t and (next_user_t is None or other_t < next_user_t):
+                    next_user_t = other_t
+                if kind == "navigation" and other_t <= click_t + 5_000:
+                    forward.append(other)
+        if next_user_t is not None:
+            forward = [nav for nav in forward if nav["t"] < next_user_t]
+        if prev_user is not None:
+            backward = [nav for nav in backward if nav["t"] > prev_user["t"]]
+        start_url = _latest_url(page_events, click_t)
         fallback = ""
-        if _is_page_url(last_nav_url) and last_nav_url != start_url:
-            fallback = last_nav_url
-        elif start_url and _is_page_url(click_url) and click_url != start_url:
+        if forward:
+            last_url = str(max(forward, key=lambda nav: nav["t"]).get("url") or "")
+            if _is_page_url(last_url) and last_url != start_url:
+                fallback = last_url
+        if not fallback and start_url and _is_page_url(click_url) and click_url != start_url:
+            fallback = click_url
+        if not fallback and _is_page_url(click_url) and _late_click_navigation(page_events, backward, prev_user, click_t, click_url):
             fallback = click_url
         if fallback:
             fallbacks[int(event.get("seq", 0))] = fallback
