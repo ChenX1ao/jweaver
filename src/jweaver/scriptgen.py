@@ -91,11 +91,9 @@ def _title(event: dict) -> str:
     kind = event.get("type", "")
     name = _event_name(event)
     scope = _item_scope(event, name)
-    if kind == "click":
-        title = f"点击「{name}」" if name else "点击页面"
-        return f"在「{scope}」这一行{title}" if scope else title
-    if kind == "contextmenu":
-        title = f"右键点击「{name}」" if name else "右键点击页面"
+    if kind in ("click", "contextmenu"):
+        action = "右键点击" if kind == "contextmenu" else "点击"
+        title = f"{action}「{name}」" if name else f"{action}页面"
         return f"在「{scope}」这一行{title}" if scope else title
     if kind == "input":
         value = "（已打码）" if event.get("masked") else str(event.get("value", ""))
@@ -108,10 +106,9 @@ def _title(event: dict) -> str:
         if event.get("files"):
             return f"在「{name}」选择文件 {', '.join(event['files'])}"
         return f"在「{name}」改动"
-    if kind == "enter":
-        return f"在「{name}」按回车" if name else "按回车"
-    if kind == "escape":
-        return f"在「{name}」按 Esc" if name else "按 Esc"
+    if kind in ("enter", "escape"):
+        key = "回车" if kind == "enter" else "Esc"
+        return f"在「{name}」按{key}" if name else f"按{key}"
     if kind == "scroll":
         return f"滚动到 x={event.get('x', 0)}, y={event.get('y', 0)}"
     if kind == "page_open":
