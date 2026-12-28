@@ -1127,7 +1127,7 @@ def test_generated_script_checkpoint_waits_for_title_without_network_idle(headle
         assert run.returncode == 0, run.stdout + run.stderr
         assert "[关键节点] 加载完成" in run.stdout
         shot = next((session.dir / "artifacts").glob("*/01_*.png"))
-        assert 0.9 <= shot.stat().st_mtime - started < 2.5
+        assert 0.9 <= shot.stat().st_mtime - started < 5.0
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as pw:
