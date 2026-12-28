@@ -29,19 +29,32 @@ jweaver 是一个给 AI agent 用的浏览器录制与回放工具：
 
 前置条件：macOS、Google Chrome、[uv](https://docs.astral.sh/uv/)。Python >= 3.11 由 uv 自动准备。
 
-```bash
-git clone https://github.com/ChenX1ao/jweaver.git
-cd jweaver
-uv sync --extra dev
+### 1. 把这一整段话粘给 AI
+
+快速开始是给 AI 看的：把下面整段话一次粘给 AI（Claude Code / Codex / Agents 等），它会自己 clone、装好环境、装上 jweaver 的操作说明，再带着你走完「录制 → 生成 → 重放验证」整条流水线。你只需要在浏览器里操作、点关键节点、在关键处拍板。
+
+```text
+请用 jweaver 帮我把一个网页流程自动化，按下面步骤做：
+
+1. 安装：
+   git clone https://github.com/ChenX1ao/jweaver.git
+   cd jweaver
+   uv sync --extra dev
+   uv run jw skills install --agent all
+   装好后按 jweaver 技能说明操作，命令一律用 uv run jw ... 的形式执行。
+
+2. 启动浏览器：先 uv run jw status，没运行就 uv run jw launch <网址>；已在运行就直接复用。
+
+3. 录制：我确认开始后运行 uv run jw record start --name <流程名>。我在 jweaver 打开的 Chrome 里正常操作，要紧处会点网页右上角的「关键节点」按钮；我说结束后运行 uv run jw record stop，把 session_dir、事件数和关键节点数告诉我。
+
+4. 解读：先读 session_dir 里的 timeline.md，再向我复述你理解的步骤清单，我确认后再往下。
+
+5. 生成与验证：运行 uv run jw generate <session_dir>；提醒我「重放会先关掉 jweaver 浏览器再重开」，我同意后运行 uv run jw replay <session_dir>，逐个核对关键节点。对不上就读 replay/<时间>/report.md 和两边的截图，能修的自己修好再重放；修不了，或涉及提交、删除、付款、发送这类不可逆动作的，带截图来问我。
+
+6. 定稿：全部通过后，用一句业务语言给每一步写说明，先向我复述，确认后写进脚本的 DESCRIPTIONS。
 ```
 
-### 1. 把操作说明装给 AI（推荐）
-
-```bash
-uv run jw skills install --agent all
-```
-
-这一步把 jweaver 的操作说明装给 AI（Claude Code / Codex / Agents）。这份技能覆盖从录制、解读证据链、生成脚本初稿，到自动重放验证、按报告修脚本或带截图询问用户、写业务描述的完整流程；重放通过后把业务描述写进 `DESCRIPTIONS` 并先请用户确认。装完后直接对 AI 说「帮我把这个流程自动化」，它会带着用户录（要紧处点网页右上角的「关键节点」按钮）、生成脚本、自动重放验证、修到稳定——AI 接手才是 jweaver 的完整体验。没有本地 AI 也能用命令行手动走完整流程（`jw record` / `jw generate` / `jw replay`），就像下面几步演示的那样。
+下面几步就是这条流水线的每一环：命令由 AI 替你执行，演示输出照实贴出；没有本地 AI 时，也可以照着自己跑。
 
 ### 2. 启动 jweaver 浏览器
 
