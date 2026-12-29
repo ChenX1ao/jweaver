@@ -6,14 +6,27 @@ on:
 jobs:
   test:
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          python-version: ${{ matrix.python }}
-      - run: uv sync --extra dev
-      - run: uv run pytest
+      - name: Test on Python 3.11, 3.12, 3.13, 3.14
+        run: |
+          set -u
+          failed=0
+          for version in 3.11 3.12 3.13 3.14; do
+            echo "=== Python ${version} ==="
+            export UV_PROJECT_ENVIRONMENT="${GITHUB_WORKSPACE}/.venv-${version}"
+            if ! uv python install "${version}"; then
+              failed=1
+              continue
+            fi
+            if ! uv sync --extra dev --python "${version}"; then
+              failed=1
+              continue
+            fi
+            echo "interpreter: $("${UV_PROJECT_ENVIRONMENT}/bin/python" --version) at ${UV_PROJECT_ENVIRONMENT}"
+            if ! uv run --python "${version}" pytest; then
+              failed=1
+            fi
+          done
+          exit ${failed}
